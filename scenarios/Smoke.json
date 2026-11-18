@@ -1,0 +1,8 @@
+{
+  "name": "Smoke",
+  "steps": [
+    { "do": "capture", "every": 5, "count": 6 },
+    { "do": "wait", "frames": 40 },
+    { "do": "assert", "name": "player alive", "check": "player_alive" }
+  ]
+}
