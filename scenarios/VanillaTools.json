@@ -1,0 +1,18 @@
+{
+  "name": "VanillaTools",
+  "steps": [
+    { "do": "clear_npcs" },
+    { "do": "give", "item": "CopperAxe" },
+    { "do": "give", "item": "CopperPickaxe" },
+    { "do": "capture", "every": 5, "count": 70 },
+
+    { "do": "select", "item": "CopperAxe" },
+    { "do": "assert", "name": "tree trunk present before chopping", "check": "tile_active", "offset": [16, -10], "active": true },
+    { "do": "use", "frames": 240, "aim": [16, -10] },
+
+    { "do": "select", "item": "CopperPickaxe" },
+    { "do": "assert", "name": "ground below feet present before mining", "check": "tile_active", "offset": [0, 30], "active": true },
+    { "do": "use", "frames": 90, "aim": [0, 30] },
+    { "do": "assert", "name": "ground below feet gone after mining", "check": "tile_active", "active": false }
+  ]
+}

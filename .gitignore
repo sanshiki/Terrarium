@@ -6,5 +6,7 @@
 /.claude/
 /bin/
 /tmp/
+/.terrarium/
+__pycache__/
 
 /TerrariumCore.csproj.lscache
