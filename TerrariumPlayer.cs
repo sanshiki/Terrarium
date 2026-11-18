@@ -9,13 +9,21 @@ namespace TerrariumCore
 	public class TerrariumPlayer : ModPlayer
 	{
 		static bool useHeld;
+		static bool rightHeld;
 		static Vector2? aimWorld;
 
 		/// <summary>Aim relative to the player's centre, in pixels. Re-evaluated each frame.</summary>
 		static Vector2 aimOffset;
 		static bool aimRelative;
 
-		public static void HoldUse(bool held) => useHeld = held;
+		/// <summary>Hold the left (use item) or right (alt use, Player.controlUseTile) mouse button.</summary>
+		public static void HoldUse(bool held, bool right = false)
+		{
+			if (right)
+				rightHeld = held;
+			else
+				useHeld = held;
+		}
 
 		public static void AimRelative(Vector2 offset)
 		{
@@ -33,6 +41,7 @@ namespace TerrariumCore
 		public static void ReleaseInput()
 		{
 			useHeld = false;
+			rightHeld = false;
 			aimWorld = null;
 			aimRelative = false;
 		}
@@ -51,6 +60,8 @@ namespace TerrariumCore
 			}
 			if (useHeld)
 				Player.controlUseItem = true;
+			if (rightHeld)
+				Player.controlUseTile = true;
 		}
 	}
 }
