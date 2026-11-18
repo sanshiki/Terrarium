@@ -108,7 +108,7 @@ Content is looked up by name at runtime (`"ModName/ClassName"`, or a vanilla nam
 | `teleport` | move the player to tile coordinates |
 | `clear_npcs` | remove non-town NPCs |
 | `give` / `select` | put an item on the hotbar and select it |
-| `use` | hold the use button for N frames, aimed at a cursor offset |
+| `use` | hold the left or right mouse button for N frames, aimed at a cursor offset |
 | `spawn_projectile` | spawn a projectile with chosen velocity, damage and `ai[]` |
 | `wait` | wait N frames |
 | `capture` | record a frame every N frames, M times, optionally cropped around the player. It does not block |
@@ -130,7 +130,8 @@ Terrarium does nothing unless the environment variable `TERRARIUM_RUN_DIR` is se
 ## Limits
 
 - Single player only. Multiplayer (host and client decisions, sync) is planned as a later stage.
-- Input is limited to holding the use button and aiming the cursor.
+- Input is limited to holding the left or right mouse button and aiming the cursor.
+- Every run is a cold start. Bugs that only appear on the first use after entering a world, such as lazily loaded assets, show up here and are easy to miss in normal play. See [skill/terrarium.md](skill/terrarium.md).
 - Windows only so far, and tested with tML `1.4.4.9+2026.09.3.1`.
 
 ## Repository layout
