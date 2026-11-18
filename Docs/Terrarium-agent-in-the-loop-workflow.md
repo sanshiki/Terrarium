@@ -6,9 +6,10 @@
 
 ## 已确认的决策
 
-- 项目名:**Terrarium**(mod、仓库、workflow 同名)。
+- 项目名:**Terrarium**(mod名称TerrariumCore)。
+- Mod作者:Sanshiki。
 - 独立 mod,与被测 mod 解耦。被测 mod 不新增任何测试代码。
-- 分发方式:源码放 GitHub,开发者 clone 到 `tModLoader/ModSources/Terrarium`,用自己的 tML 现场构建。创意工坊版以后可作为便利渠道,不是工作流的依赖。
+- 分发方式:源码放 GitHub,开发者 clone 到 `tModLoader/ModSources/TerrariumCore`,用自己的 tML 现场构建。创意工坊版以后可作为便利渠道,不是工作流的依赖。
 - 运行隔离:独立 tML 存档目录(`-tmlsavedirectory`),只启用 Terrarium 和被测 mod。
 - 结果形式:逐帧 PNG、拼接 GIF、等间隔抽帧的 contact sheet、日志、`result.json`。没有 ffmpeg,不录视频。
 - 游戏以 1280x720 小窗口运行,由脚本启动并自动退出。
@@ -98,7 +99,7 @@ Terrarium/                       clone 到 ModSources/Terrarium
 
 ## 安装(给二次开发者和 agent)
 
-1. `git clone <Terrarium 仓库> "<tModLoader>/ModSources/Terrarium"`。
+1. `git clone https://github.com/sanshiki/Terrarium.git`。
 2. `pip install -r ModSources/Terrarium/scripts/requirements.txt`。
 3. `python ModSources/Terrarium/scripts/setup.py`,按提示创建测试角色和世界。
 4. 把 `skill/terrarium.md` 复制或链接到被测项目的 `.claude/skills/`,或用户级 skills 目录。
