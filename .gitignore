@@ -1,0 +1,10 @@
+/obj/
+/trash/
+/Scripts/__pycache__/
+/.cursor/
+/.roo/
+/.claude/
+/bin/
+/tmp/
+
+/TerrariumCore.csproj.lscache

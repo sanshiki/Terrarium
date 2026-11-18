@@ -1,0 +1,3 @@
+displayName = Terrarium Core
+author = Sanshiki
+version = 0.1
