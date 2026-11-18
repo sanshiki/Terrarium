@@ -71,7 +71,7 @@ Steps run one after another. A step that takes time (`use`, `wait`) holds up the
 | `clear_npcs` | `town` (default false) | remove non-town NPCs |
 | `give` | `item`, `stack` (1), `slot` (first free hotbar slot) | put an item on the hotbar |
 | `select` | `item` | select the first hotbar slot holding it |
-| `use` | `frames` (30), `aim` ([160,0]), `follow`, `aim_world`, `release` (true) | hold the use button |
+| `use` | `frames` (30), `button` ("left"), `aim` ([160,0]), `follow`, `aim_world`, `release` (true) | hold a mouse button |
 | `spawn_projectile` | `type`, `offset` ([0,-48]), `velocity`, `damage`, `knockback`, `ai` | spawn a projectile near the player |
 | `wait` | `frames` (30) | do nothing |
 | `capture` | `every` (1), `count` (1), `crop` ([w,h], optional) | start recording, then continue immediately |
@@ -80,14 +80,25 @@ Steps run one after another. A step that takes time (`use`, `wait`) holds up the
 Details that matter:
 
 - `aim` is the cursor offset from the player centre in pixels, fixed when the step starts. Use `"follow": true` to keep it relative to the moving player, or `aim_world` ([x, y] in tiles) for an absolute point.
-- `"release": false` keeps the use button down after the step, so a following `assert` sees the item mid-hold. Input is released when the run ends.
+- `"button": "right"` holds the right mouse button (alt use) instead of the left one. Items that react to `Player.controlUseTile`, or to `altFunctionUse`, need this.
+- `"release": false` keeps the button down after the step, so a following `assert` sees the item mid-hold. Input is released when the run ends.
 - `capture` does not wait. Put `use` and `wait` steps after it so the frames cover the action. The run ends when all steps are done and the recorder has written its last frame. `crop` centres on the player and ignores zoom.
 - `assert` checks: `projectile_count` (`type`, `min`, `max`), `npc_count` (`min`, `max`), `player_alive`, `item_selected` (`item`), `tile_active` (`offset` in pixels from the player now, or the last `use` aim target when omitted; `active` true by default).
 - The test character is kept at full life and mana, and the world is held at midday with no rain. The world and character files are never saved, so every run starts from the same state, even after digging or chopping.
 
+## Every run is a cold start
+
+Each run launches a fresh game and plays the scenario about a second after the world loads. A normal player has usually used an item, or had its assets loaded, long before. That difference exposes bugs a human rarely sees, and it can also make a scenario look broken when the mod is fine.
+
+- **First use is the first use.** Anything loaded lazily on first use is still unloaded when the scenario's first step runs. A known case: `ModContent.Request<Texture2D>(path).Value` is asynchronous by default, so the first read returns a 1x1 placeholder. If an effect keeps that texture for its whole life, the first use draws nothing and later uses are fine. In a real game this showed up only when the first thing used after entering the world was the right-click raise, not the left-click swing. The fix is `AssetRequestMode.ImmediateLoad`, or reading `.Value` at draw time.
+- **A missing visual on the first use is a lead, not a verdict.** Before blaming the rendering code, run the same scenario with a warm-up: use the item once, `wait`, then do the action under test. If the second use looks right and the first does not, suspect lazy loading. If both look wrong, the problem is in the drawing or the state logic.
+- **To test the warmed-up state**, put a throwaway use of the item at the start of the scenario. To test what a new player sees, leave it out. Say in the scenario `name` or in your report which one you tested.
+- **Look at the frames, not only the asserts.** A projectile can exist and pass `projectile_count` while its cloth, trail or glow is not drawn. When a visual is missing, log the draw inputs (texture size, quality gate, bounds) from the mod under test, run again, read `client.log`, then remove the log line.
+- **Keep the crop large enough.** `crop` is centred on the player. A raised flag pole tip can be 300 pixels above the player, so a 360-pixel-high crop cuts it off. Omit `crop` when you are not sure where the effect will be.
+
 ## Limits
 
 - Single player only. Multiplayer is not covered yet.
-- There is no key or mouse simulation beyond holding the use button and aiming the cursor. Other verbs are added to `Steps/` on demand, one file per verb, and registered in `Scenario.cs`.
+- The only input is holding the left or right mouse button and aiming the cursor. Other verbs are added to `Steps/` on demand, one file per verb, and registered in `Scenario.cs`.
 - Do not run two runs at once. They share one save and one tML log.
 - `tModLoader-Logs/client.log` in the tML install is rewritten on each launch. `run.py` copies it into the run folder, so read the copy.

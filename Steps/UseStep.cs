@@ -7,12 +7,14 @@ namespace TerrariumCore.Steps
 	/// aim is the cursor offset from the player centre in pixels, resolved once when the step begins,
 	/// so the cursor stays on that spot even if the player moves (e.g. falls into a hole they dig).
 	/// "follow":true re-resolves the offset every frame instead. "aim_world":[x,y] gives absolute tile coordinates.
+	/// "button":"right" holds the right mouse button (alt use) instead of the left one.
 	/// "release":false keeps holding after the step ends.
 	/// </summary>
 	public class UseStep : Step
 	{
 		int remaining;
 		bool release;
+		bool right;
 
 		public override void Begin(RunContext ctx)
 		{
@@ -37,7 +39,8 @@ namespace TerrariumCore.Steps
 				ctx.LastAim = ctx.Player.Center + offset;
 				TerrariumPlayer.AimAt(ctx.LastAim.Value);
 			}
-			TerrariumPlayer.HoldUse(true);
+			right = Get("button", "left") == "right";
+			TerrariumPlayer.HoldUse(true, right);
 		}
 
 		public override bool Tick(RunContext ctx)
@@ -47,7 +50,7 @@ namespace TerrariumCore.Steps
 			// release:false keeps the button down into later steps (for asserts mid-hold);
 			// the run releases all input when it finishes.
 			if (release)
-				TerrariumPlayer.HoldUse(false);
+				TerrariumPlayer.HoldUse(false, right);
 			return true;
 		}
 	}
