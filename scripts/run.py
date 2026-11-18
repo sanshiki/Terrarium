@@ -1,0 +1,224 @@
+"""Terrarium orchestrator: build, launch, watchdog, collect results.
+
+    python scripts/run.py --mod-src <path to tested mod> <scenario>
+    python scripts/run.py --no-mod <scenario>        # test Terrarium itself, no other mod
+
+Everything lands in .terrarium/runs/<timestamp>/, and .terrarium/runs/latest points to it.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+from common import (MOD_NAME, REPO_DIR, find_tml_dir, save_dir, terrarium_dir,
+                    tml_command, tml_env, write_json)
+
+PLAYER_NAME = "Tester"
+WORLD_NAME = "Arena"
+
+
+def read_build_txt(src: Path) -> dict:
+    out = {}
+    f = src / "build.txt"
+    if f.exists():
+        for line in f.read_text(encoding="utf-8-sig").splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip()
+    return out
+
+
+def build_mod(tml: Path, src: Path, save: Path, log) -> bool:
+    log(f"== build {src.name}")
+    cmd = tml_command(tml, "-server", "-build", str(src), "-tmlsavedirectory", str(save))
+    p = subprocess.run(cmd, cwd=tml, env=tml_env(), capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    # Newtonsoft's CS1701 warning repeats once per reference; keep one copy.
+    seen, lines = set(), []
+    for line in p.stdout.splitlines():
+        if line.startswith("warning CS1701"):
+            if line in seen:
+                continue
+            seen.add(line)
+        lines.append(line)
+    log("\n".join(lines))
+    if p.stderr.strip():
+        log(p.stderr)
+    log(f"exit code {p.returncode}")
+    tmod = save / "Mods" / f"{src.name}.tmod"
+    # Verified in the spike: compile errors give exit code 1 and "file(line,col): error CSxxxx" lines.
+    return p.returncode == 0 and tmod.exists()
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                       capture_output=True)
+    else:
+        proc.kill()
+
+
+def make_artifacts(run: Path) -> None:
+    frames = sorted((run / "frames").glob("*.png"))
+    if not frames:
+        return
+    try:
+        from PIL import Image
+    except ImportError:
+        print("Pillow missing: pip install -r scripts/requirements.txt (skipping GIF/contact sheet)")
+        return
+    imgs = [Image.open(f).convert("RGB") for f in frames]
+    scale = min(1.0, 480 / imgs[0].width)
+    small = [i.resize((max(1, int(i.width * scale)), max(1, int(i.height * scale)))) for i in imgs]
+    small[0].save(run / "anim.gif", save_all=True, append_images=small[1:], duration=100, loop=0)
+
+    n = min(12, len(imgs))
+    picks = [imgs[round(i * (len(imgs) - 1) / max(1, n - 1))] for i in range(n)]
+    tw = 480
+    th = int(picks[0].height * tw / picks[0].width)
+    cols = 3
+    rows = (n + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * tw, rows * th), (0, 0, 0))
+    for i, im in enumerate(picks):
+        sheet.paste(im.resize((tw, th)), ((i % cols) * tw, (i // cols) * th))
+    sheet.save(run / "contact_sheet.png")
+
+
+def write_summary(run: Path, scenario: str, status: str, notes: list[str]) -> None:
+    lines = [f"# Terrarium run: {scenario}", "", f"status: **{status}**", ""]
+    res = run / "result.json"
+    if res.exists():
+        try:
+            data = json.loads(res.read_text(encoding="utf-8"))
+            for a in data.get("asserts", []):
+                lines.append(f"- [{'x' if a.get('passed') else ' '}] {a.get('name')}: {a.get('message', '')}")
+            for e in data.get("errors", []):
+                lines.append(f"- ERROR: {e}")
+            lines.append("")
+        except json.JSONDecodeError:
+            notes.append("result.json is not valid JSON")
+    else:
+        notes.append("result.json was not written (game never finished the scenario)")
+    lines += [f"- {n}" for n in notes]
+    nframes = len(list((run / "frames").glob("*.png"))) if (run / "frames").exists() else 0
+    lines += ["", f"frames: {nframes}",
+              "files: build.log, client.log, result.json, frames/, anim.gif, contact_sheet.png"]
+    (run / "summary.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("scenario")
+    ap.add_argument("--mod-src", type=Path, help="source folder of the mod under test")
+    ap.add_argument("--no-mod", action="store_true", help="enable only Terrarium")
+    ap.add_argument("--timeout", type=int, default=180, help="seconds before the game is killed")
+    ap.add_argument("--skip-build", action="store_true")
+    ap.add_argument("--keep-open", action="store_true", help="do not set up auto-exit watchdog kill")
+    args = ap.parse_args()
+    if not args.mod_src and not args.no_mod:
+        ap.error("give --mod-src or --no-mod")
+
+    tml = find_tml_dir()
+    save = save_dir()
+    root = terrarium_dir()
+    run = root / "runs" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    (run / "frames").mkdir(parents=True)
+    build_log = open(run / "build.log", "w", encoding="utf-8")
+
+    def log(s: str) -> None:
+        build_log.write(s + "\n")
+        build_log.flush()
+
+    notes: list[str] = []
+    def finish(status: str, code: int) -> int:
+        build_log.close()
+        make_artifacts(run)
+        write_summary(run, args.scenario, status, notes)
+        latest = root / "runs" / "latest"
+        if latest.is_symlink() or latest.is_file():
+            latest.unlink()
+        elif os.path.isjunction(latest):
+            os.rmdir(latest)  # removes the junction only, never the run it points to
+        elif latest.is_dir():
+            # leftover plain directory (older pointer-file fallback)
+            shutil.rmtree(latest, ignore_errors=True)
+        try:
+            os.symlink(run, latest, target_is_directory=True)
+        except OSError:
+            # Windows without symlink privilege: a directory junction needs none.
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(latest), str(run)],
+                           capture_output=True)
+        print((run / "summary.md").read_text(encoding="utf-8"))
+        print(f"\nresults: {run}")
+        return code
+
+    mods = [REPO_DIR]
+    mod_names = [MOD_NAME]
+    if args.mod_src:
+        mods.append(args.mod_src.resolve())
+        mod_names.append(args.mod_src.resolve().name)
+
+    plr = save / "Players" / f"{PLAYER_NAME}.plr"
+    wld = save / "Worlds" / f"{WORLD_NAME}.wld"
+    if not plr.exists() or not wld.exists():
+        notes.append("test player/world missing: run scripts/setup.py first")
+        return finish("setup-incomplete", 2)
+
+    # 1. build
+    if not args.skip_build:
+        for m in mods:
+            if not build_mod(tml, m, save, log):
+                notes.append(f"build failed for {m.name}, see build.log")
+                print((run / "build.log").read_text(encoding="utf-8"))
+                return finish("build-failed", 3)
+    write_json(save / "Mods" / "enabled.json", mod_names)
+
+    # 2. launch
+    env = tml_env()
+    env["TERRARIUM_RUN_DIR"] = str(run)
+    env["TERRARIUM_SCENARIO"] = args.scenario
+    if args.mod_src:
+        env["TERRARIUM_SCENARIO_DIR"] = str(args.mod_src.resolve() / "TerrariumTests")
+    # LaunchInitializer: "-skipselect Player:World" picks both by name once mods have loaded
+    # and calls WorldGen.playWorld() (-player/-world on the client only matter for -join).
+    cmd = tml_command(tml, "-nosteam", "-tmlsavedirectory", str(save),
+                      "-skipselect", f"{PLAYER_NAME}:{WORLD_NAME}")
+    t0 = time.time()
+    proc = subprocess.Popen(cmd, cwd=tml, env=env,
+                            stdout=open(run / "stdout.log", "w"), stderr=subprocess.STDOUT)
+
+    # 3. watchdog
+    timed_out = False
+    while proc.poll() is None:
+        if time.time() - t0 > args.timeout:
+            timed_out = True
+            kill_tree(proc)
+            break
+        time.sleep(0.5)
+    code = proc.wait()
+
+    # 4. collect
+    # Verified: -tmlsavedirectory does not move logs; they stay in <tML install>/tModLoader-Logs
+    # and client.log is rewritten on every launch, so right after our run it is ours.
+    client_log = tml / "tModLoader-Logs" / "client.log"
+    if client_log.exists():
+        shutil.copy(client_log, run / "client.log")
+    if timed_out:
+        notes.append(f"timeout after {args.timeout}s, game was killed")
+        return finish("timeout", 4)
+    notes.append(f"game exit code {code}")
+    res = run / "result.json"
+    if not res.exists():
+        return finish("no-result", 5)
+    ok = json.loads(res.read_text(encoding="utf-8")).get("success", False)
+    return finish("passed" if ok else "failed", 0 if ok else 1)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
