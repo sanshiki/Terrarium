@@ -17,38 +17,33 @@ frames: 40
 
 ## Requirements
 
-- Windows and a tModLoader install (Steam). The tML dotnet bundled with it is used. Developed against tML `1.4.4.9+2026.09.3.1`.
-- Python 3.12 or newer.
-- `pip install -r scripts/requirements.txt` (Pillow, for the GIF and contact sheet).
+- A desktop session on Windows with a tModLoader install (Steam). The tML dotnet bundled with it is used. Developed and tested against tML `1.4.4.9+2026.09.3.1`. The game opens a real window, so this does not work over SSH, in CI or in a container.
+- Python 3.10 or newer. Pillow is installed by `setup.py` if it is missing.
 
 There is no prebuilt `.tmod`. A `.tmod` is tied to one tML version, so Terrarium is built from source with your own tML.
 
 ## Install
 
-1. Clone into your tML `ModSources` folder. The folder name must be `TerrariumCore`, the same as the mod name:
+Clone the repository, then run one command. The folder must be named `TerrariumCore`, the same as the mod name, because tML takes the mod name from the folder name. Anywhere works, including `tModLoader/ModSources`:
 
-   ```
-   cd <tModLoader save folder>/ModSources
-   git clone https://github.com/sanshiki/Terrarium.git TerrariumCore
-   ```
+```
+git clone https://github.com/sanshiki/Terrarium.git TerrariumCore
+python TerrariumCore/scripts/setup.py
+```
 
-2. Install the Python dependency:
+`setup.py` checks Python, installs Pillow if needed, finds your tML install (environment variable, then `ModSources/tModLoader.targets`, then your Steam libraries), prepares the isolated save with the test character **Tester** and world **Arena** from `assets/`, builds Terrarium and runs the `Smoke` scenario as a self-check. A game window opens for about half a minute. It prints `Terrarium is ready` and exits with code 0 when everything works, and it is safe to run again. Use `--skip-check` to skip starting the game and `--reset` to put Tester and Arena back to their pristine state.
 
-   ```
-   pip install -r TerrariumCore/scripts/requirements.txt
-   ```
+The isolated save is separate from your normal one and holds only Terrarium, the mod under test and its dependencies, so your other mods and worlds are never touched.
 
-3. Prepare the isolated save once:
+If tML is not found, set `TERRARIUM_TML_DIR` to the folder that contains `tModLoader.dll`. Set `TERRARIUM_HOME` to keep the run state (`.terrarium/`) somewhere other than the repository folder.
 
-   ```
-   python TerrariumCore/scripts/setup.py --launch
-   ```
+For agents: copy `skill/terrarium.md` to `.claude/skills/terrarium/SKILL.md` in the project you are working on, or into your user-level skills folder.
 
-   This creates `TerrariumCore/.terrarium/save/` and opens tML in it. In that window create a character named **Tester** and a small, flat world named **Arena**. Put the items you want to test in the character's inventory. Then close the game. This save is separate from your normal one and holds only Terrarium and the mod under test, so your other mods and worlds are never touched.
+### Let your agent install it
 
-4. For agents: copy `skill/terrarium.md` to `.claude/skills/terrarium/SKILL.md` in the project you are working on, or into your user-level skills folder.
+Give your coding agent this, with the link to this repository:
 
-The tML location is read from `ModSources/tModLoader.targets`. Set `TERRARIUM_TML_DIR` to override it.
+> Install Terrarium from <repository URL> so you can test my tModLoader mod in the real game. Clone it into a folder named `TerrariumCore`, run `python TerrariumCore/scripts/setup.py`, and tell me if it prints `Terrarium is ready`. If it fails, read the message and `.terrarium/runs/latest/summary.md`. Then copy `skill/terrarium.md` into this project's `.claude/skills/terrarium/SKILL.md`. The setup opens a game window for about half a minute, so do not touch it. Do not edit the files in `assets/`.
 
 ## Run
 
@@ -63,10 +58,13 @@ python scripts/run.py --no-mod Smoke
 | `--no-mod` | enable Terrarium only |
 | `--timeout` | seconds before a stuck game is killed (default 180) |
 | `--skip-build` | reuse the `.tmod` files from the last build |
+| `--keep-save` | do not put the pristine Tester and Arena back before the run |
 
 A scenario name is looked up in `<mod-src>/TerrariumTests/` and then in Terrarium's own `scenarios/`.
 
-Exit codes: `0` passed, `1` failed assertion or scenario error, `2` test character or world missing, `3` build failed (the game is not started), `4` timeout, `5` the game exited without a result.
+Exit codes: `0` passed, `1` failed assertion or scenario error, `3` build failed (the game is not started), `4` timeout, `5` the game exited without a result.
+
+If the mod under test lists `modReferences` or `weakReferences` in its `build.txt`, `run.py` copies those mods into the isolated save from `TERRARIUM_MODS_DIRS` (a path list), the `Mods` folder next to `ModSources`, or the Steam Workshop folder, newest version first. A dependency that cannot be found is named in `summary.md`.
 
 Results go to `.terrarium/runs/<timestamp>/`, and `.terrarium/runs/latest` points at the newest:
 
@@ -125,14 +123,15 @@ To add a verb, create a class in `Steps/` that derives from `Step`, and register
 3. Terrarium waits about 60 frames, then plays the scenario one frame at a time and reads the back buffer after each drawn frame to write PNGs.
 4. It writes `result.json`, then exits the game. A watchdog in `run.py` kills the process if it does not exit in time.
 
-Terrarium does nothing unless the environment variable `TERRARIUM_RUN_DIR` is set, so enabling it in a normal game has no effect. During a run the test character is kept at full life and mana and the world at midday without rain. Neither the character nor the world is saved, so each run starts from the same state.
+Terrarium does nothing unless the environment variable `TERRARIUM_RUN_DIR` is set, so enabling it in a normal game has no effect. During a run the test character is kept at full life and mana and the world at midday without rain. Before each run, `run.py` puts the pristine Tester and Arena back from `assets/`, so every run starts from the same state, even if tML autosaved the world during an earlier long run.
 
 ## Limits
 
 - Single player only. Multiplayer (host and client decisions, sync) is planned as a later stage.
 - Input is limited to holding the left or right mouse button and aiming the cursor.
 - Every run is a cold start. Bugs that only appear on the first use after entering a world, such as lazily loaded assets, show up here and are easy to miss in normal play. See [skill/terrarium.md](skill/terrarium.md).
-- Windows only so far, and tested with tML `1.4.4.9+2026.09.3.1`.
+- Windows only so far, and tested with tML `1.4.4.9+2026.09.3.1`. The Steam and Linux or macOS lookup paths in `common.py` are untested.
+- `assets/` was made by that tML version. Older tML versions may refuse to load it.
 
 ## Repository layout
 
@@ -144,6 +143,7 @@ Capture.cs                    back-buffer frame recording
 Scenario.cs                   step base class, verb registry, JSON loading
 Steps/                        one file per scenario verb
 scenarios/                    scenarios bundled with Terrarium
+assets/                       the pristine test character (Tester) and world (Arena)
 scripts/                      run.py, setup.py, common.py
 skill/terrarium.md            instructions for an agent
 Docs/                         design notes (Chinese)

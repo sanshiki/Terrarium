@@ -7,6 +7,17 @@ description: Build a tModLoader mod, run it in a real game with a scripted JSON 
 
 Terrarium builds your mod with tML, starts the game with an isolated test character and world, plays a JSON scenario (give an item, hold use, wait, capture, assert) and writes the results to disk. You read the results and keep editing. No one has to click Build + Reload or enter a world.
 
+## First-time setup
+
+Check whether Terrarium is installed: `scripts/run.py` exists in the folder named `TerrariumCore`. If it is not there, install it:
+
+```
+git clone <repository URL> TerrariumCore
+python TerrariumCore/scripts/setup.py
+```
+
+`setup.py` finds tML, prepares the isolated save with the bundled test character and world, builds Terrarium and plays the `Smoke` scenario. A game window opens for about half a minute: do not touch it. It must print `Terrarium is ready` and exit with code 0. If it fails, the message says what is missing (Python version, folder name, tML not found, build error). Set `TERRARIUM_TML_DIR` when tML is not found. Do not edit the files in `assets/`.
+
 ## Run
 
 From the Terrarium repo (the folder cloned to `tModLoader/ModSources/TerrariumCore`):
@@ -19,6 +30,8 @@ python scripts/run.py --mod-src <path to the mod under test> <scenario>
 - `--no-mod` tests Terrarium alone (for example `Smoke`).
 - `--timeout <seconds>` kills the game when it hangs. Default 180.
 - `--skip-build` reuses the `.tmod` files from the last build.
+
+If the mod under test lists `modReferences` or `weakReferences` in `build.txt`, `run.py` copies those mods into the isolated save from the Workshop folder or the player's `Mods` folder. A dependency that cannot be found is named in `summary.md`; ask the user to install it or set `TERRARIUM_MODS_DIRS`.
 
 A run takes roughly 20 to 60 seconds. It opens a 1280x720 game window and closes it by itself. Do not close or click the window while it runs.
 
@@ -37,7 +50,6 @@ Everything is in `.terrarium/runs/latest/` (a link to the newest `.terrarium/run
 |---|---|---|
 | 0 | passed | all assertions passed, no errors |
 | 1 | failed | an assertion failed or the scenario threw. `summary.md`, `result.json`, `client.log` |
-| 2 | setup-incomplete | test character `Tester` or world `Arena` missing. Tell the user to run `python scripts/setup.py --launch` and create them once |
 | 3 | build-failed | compile error with file and line in `build.log`. The game was not started |
 | 4 | timeout | the game was killed. `client.log`, `stdout.log` |
 | 5 | no-result | the game exited without writing `result.json`, usually a crash. `client.log` |
@@ -84,7 +96,7 @@ Details that matter:
 - `"release": false` keeps the button down after the step, so a following `assert` sees the item mid-hold. Input is released when the run ends.
 - `capture` does not wait. Put `use` and `wait` steps after it so the frames cover the action. The run ends when all steps are done and the recorder has written its last frame. `crop` centres on the player and ignores zoom.
 - `assert` checks: `projectile_count` (`type`, `min`, `max`), `npc_count` (`min`, `max`), `player_alive`, `item_selected` (`item`), `tile_active` (`offset` in pixels from the player now, or the last `use` aim target when omitted; `active` true by default).
-- The test character is kept at full life and mana, and the world is held at midday with no rain. The world and character files are never saved, so every run starts from the same state, even after digging or chopping.
+- The test character is kept at full life and mana, and the world is held at midday with no rain. Before each run the pristine test character and world are restored from `assets/`, so every run starts from the same state, even after digging or chopping.
 
 ## Every run is a cold start
 

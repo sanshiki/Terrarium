@@ -16,22 +16,30 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from common import (MOD_NAME, REPO_DIR, find_tml_dir, save_dir, terrarium_dir,
+from common import (MOD_NAME, PLAYER_NAME, REPO_DIR, WORLD_NAME, check_folder_name, find_dependency,
+                    ensure_window_config, find_tml_dir, mod_dependencies, restore_test_save, save_dir,
+                    terrarium_dir,
                     tml_command, tml_env, write_json)
 
-PLAYER_NAME = "Tester"
-WORLD_NAME = "Arena"
 
+def prepare_dependencies(tml: Path, src: Path, save: Path, log) -> list[str]:
+    """Copy the tested mod's modReferences and weakReferences into the isolated save.
 
-def read_build_txt(src: Path) -> dict:
-    out = {}
-    f = src / "build.txt"
-    if f.exists():
-        for line in f.read_text(encoding="utf-8-sig").splitlines():
-            if "=" in line:
-                k, v = line.split("=", 1)
-                out[k.strip()] = v.strip()
-    return out
+    tML needs them both to build the mod and to load it. Returns the names that were found."""
+    found, missing = [], []
+    (save / "Mods").mkdir(parents=True, exist_ok=True)
+    for name in mod_dependencies(src):
+        tmod = find_dependency(name, tml)
+        if tmod is None:
+            missing.append(name)
+            continue
+        shutil.copyfile(tmod, save / "Mods" / f"{name}.tmod")
+        found.append(name)
+        log(f"dependency {name}: copied from {tmod}")
+    if missing:
+        log(f"dependency NOT FOUND: {', '.join(missing)}. Install them from the Workshop, or put their "
+            f".tmod files in a folder listed in TERRARIUM_MODS_DIRS.")
+    return found + [f"!{m}" for m in missing]
 
 
 def build_mod(tml: Path, src: Path, save: Path, log) -> bool:
@@ -120,10 +128,13 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=180, help="seconds before the game is killed")
     ap.add_argument("--skip-build", action="store_true")
     ap.add_argument("--keep-open", action="store_true", help="do not set up auto-exit watchdog kill")
+    ap.add_argument("--keep-save", action="store_true",
+                    help="do not restore the pristine Tester and Arena from assets/ before the run")
     args = ap.parse_args()
     if not args.mod_src and not args.no_mod:
         ap.error("give --mod-src or --no-mod")
 
+    check_folder_name()
     tml = find_tml_dir()
     save = save_dir()
     root = terrarium_dir()
@@ -143,7 +154,7 @@ def main() -> int:
         latest = root / "runs" / "latest"
         if latest.is_symlink() or latest.is_file():
             latest.unlink()
-        elif os.path.isjunction(latest):
+        elif getattr(os.path, "isjunction", lambda p: False)(latest):
             os.rmdir(latest)  # removes the junction only, never the run it points to
         elif latest.is_dir():
             # leftover plain directory (older pointer-file fallback)
@@ -164,20 +175,29 @@ def main() -> int:
         mods.append(args.mod_src.resolve())
         mod_names.append(args.mod_src.resolve().name)
 
-    plr = save / "Players" / f"{PLAYER_NAME}.plr"
-    wld = save / "Worlds" / f"{WORLD_NAME}.wld"
-    if not plr.exists() or not wld.exists():
-        notes.append("test player/world missing: run scripts/setup.py first")
-        return finish("setup-incomplete", 2)
+    # 0. a known starting state: put the pristine Tester and Arena back, so an autosave or an
+    #    earlier run can never change what this run starts from
+    if args.keep_save:
+        restore_test_save(force=False)
+    else:
+        restore_test_save(force=True)
+    ensure_window_config()
 
-    # 1. build
+    # 1. dependencies of the tested mod, then build
+    dep_names: list[str] = []
+    if args.mod_src:
+        for d in prepare_dependencies(tml, args.mod_src.resolve(), save, log):
+            if d.startswith("!"):
+                notes.append(f"dependency {d[1:]} not found, see build.log")
+            else:
+                dep_names.append(d)
     if not args.skip_build:
         for m in mods:
             if not build_mod(tml, m, save, log):
                 notes.append(f"build failed for {m.name}, see build.log")
                 print((run / "build.log").read_text(encoding="utf-8"))
                 return finish("build-failed", 3)
-    write_json(save / "Mods" / "enabled.json", mod_names)
+    write_json(save / "Mods" / "enabled.json", dep_names + mod_names)
 
     # 2. launch
     env = tml_env()
