@@ -35,6 +35,9 @@ namespace TerrariumCore
 		public string RunDir;
 		public string ScenarioName;
 		public int Frame;
+		public int? ActiveStep;
+		public string ActiveStepDo;
+		public int StepStartFrame;
 		public readonly List<AssertResult> Asserts = new();
 		public readonly List<string> Errors = new();
 		public Recorder Recorder = new();

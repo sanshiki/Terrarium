@@ -1,0 +1,11 @@
+{
+  "name": "CaptureMetadata",
+  "steps": [
+    { "do": "capture", "every": 1, "count": 4, "crop": [320, 180] },
+    { "do": "wait", "frames": 6 },
+    { "do": "capture", "every": 2, "count": 10, "crop": [320, 180] },
+    { "do": "use", "frames": 4, "aim": [0, -100] },
+    { "do": "wait", "frames": 2 },
+    { "do": "assert", "name": "player alive", "check": "player_alive" }
+  ]
+}

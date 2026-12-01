@@ -60,9 +60,11 @@ namespace TerrariumCore
 
 		void OnPostDraw(Microsoft.Xna.Framework.GameTime gt)
 		{
+			if (finished)
+				return;
 			try
 			{
-				Ctx.Recorder.OnPostDraw();
+				Ctx.Recorder.OnPostDraw(Ctx);
 			}
 			catch (Exception e)
 			{
@@ -116,11 +118,16 @@ namespace TerrariumCore
 			current++;
 			if (current < steps.Count)
 			{
+				ctx.ActiveStep = current;
+				ctx.ActiveStepDo = (string)steps[current].Args["do"];
+				ctx.StepStartFrame = ctx.Frame;
 				Mod.Logger.Info($"step {current}: {steps[current].Args.ToString(Formatting.None)}");
 				steps[current].Begin(ctx);
 				return;
 			}
 			// All steps done: wait for any recorder still capturing.
+			ctx.ActiveStep = null;
+			ctx.ActiveStepDo = null;
 			if (!ctx.Recorder.Active)
 				Finish();
 		}
@@ -166,6 +173,7 @@ namespace TerrariumCore
 				scenario = ctx.ScenarioName,
 				frames = ctx.Frame,
 				captured = ctx.Recorder.Written,
+				captures = ctx.Recorder.Captures,
 				asserts = ctx.Asserts,
 				errors = ctx.Errors,
 			};

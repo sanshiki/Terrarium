@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -6,6 +7,16 @@ using Terraria;
 
 namespace TerrariumCore
 {
+	/// <summary>Metadata for one successfully saved PNG, sampled at draw time.</summary>
+	public class CapturedFrame
+	{
+		public int index;
+		public int gameFrame;
+		public int? activeStep;
+		public string stepDo;
+		public int? stepElapsed;
+	}
+
 	/// <summary>Captures frames by reading the back buffer after the frame has been drawn.</summary>
 	public class Recorder
 	{
@@ -13,11 +24,11 @@ namespace TerrariumCore
 		int remaining;
 		int sinceLast;
 		int cropW, cropH;
-		int written;
 
 		public string FramesDir;
 		public bool Active => remaining > 0;
-		public int Written => written;
+		public readonly List<CapturedFrame> Captures = new();
+		public int Written => Captures.Count;
 
 		public void Start(int every, int count, int cropW, int cropH)
 		{
@@ -29,7 +40,7 @@ namespace TerrariumCore
 		}
 
 		/// <summary>Called from Main.OnPostDraw once per drawn frame.</summary>
-		public void OnPostDraw()
+		public void OnPostDraw(RunContext ctx)
 		{
 			if (remaining <= 0)
 				return;
@@ -37,7 +48,16 @@ namespace TerrariumCore
 				return;
 			sinceLast = 0;
 			remaining--;
-			Save(Path.Combine(FramesDir, $"{written++:D4}.png"));
+			int index = Written;
+			Save(Path.Combine(FramesDir, $"{index:D4}.png"));
+			Captures.Add(new CapturedFrame
+			{
+				index = index,
+				gameFrame = ctx.Frame,
+				activeStep = ctx.ActiveStep,
+				stepDo = ctx.ActiveStepDo,
+				stepElapsed = ctx.ActiveStep.HasValue ? ctx.Frame - ctx.StepStartFrame : null,
+			});
 		}
 
 		void Save(string path)

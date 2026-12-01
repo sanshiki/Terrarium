@@ -42,8 +42,8 @@ Do not use `dotnet build` to validate. The run builds through tML's own `-build`
 Everything is in `.terrarium/runs/latest/` (a link to the newest `.terrarium/runs/<timestamp>/`). Read in this order:
 
 1. The exit code and `summary.md`: status and one line per assertion.
-2. `contact_sheet.png`: up to 12 evenly spaced frames. Look at it before claiming a visual change works.
-3. `frames/NNNN.png` for the full-size frame you care about. `anim.gif` is the same frames as an animation.
+2. `contact_sheet.png`: up to 12 evenly spaced frames, each labelled `fNNNN`. Look at it before claiming a visual change works.
+3. `frames/NNNN.png` for the full-size frame matching that label. `anim.gif` is the same frames as an animation.
 4. `build.log`, `client.log`, `result.json` when something failed.
 
 | Exit code | Status | Meaning and where to look |
@@ -55,6 +55,8 @@ Everything is in `.terrarium/runs/latest/` (a link to the newest `.terrarium/run
 | 5 | no-result | the game exited without writing `result.json`, usually a crash. `client.log` |
 
 Passing assertions do not prove the picture is right. An assertion that a projectile exists says nothing about whether it is drawn. Check the frames.
+
+Use `result.json.captures` to map a PNG to the action it shows. Each saved image has an entry such as `{ "index": 35, "gameFrame": 170, "activeStep": 4, "stepDo": "use", "stepElapsed": 14 }`. `index` matches `frames/0035.png` and the sheet label `f0035`; it stays continuous across multiple `capture` steps. `gameFrame` counts game updates since entering the world, including warmup (the same counter as top-level `frames`). `activeStep` is the zero-based index in the scenario's `steps` array and `stepDo` is its verb. `stepElapsed` counts game updates since that step began, starting at `0`. Values are sampled when saving the drawn frame. When all steps have ended but recording continues, `activeStep`, `stepDo` and `stepElapsed` are `null`. Use these records to identify phases rather than calculating them from `every` and `count`.
 
 ## Write a scenario
 

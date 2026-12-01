@@ -71,14 +71,22 @@ Results go to `.terrarium/runs/<timestamp>/`, and `.terrarium/runs/latest` point
 | File | Content |
 |---|---|
 | `summary.md` | status and one line per assertion |
-| `result.json` | the same, structured |
+| `result.json` | status, assertions, errors and per-frame step/timing metadata in `captures` |
 | `frames/NNNN.png` | captured frames |
 | `anim.gif` | the frames as an animation |
-| `contact_sheet.png` | up to 12 evenly spaced frames in one image |
+| `contact_sheet.png` | up to 12 evenly spaced frames, each labelled `fNNNN` to match `frames/NNNN.png` |
 | `build.log` | tML build output, including compile errors with file and line |
 | `client.log` | the game log of this run |
 
 While a run is in progress, leave the game window alone. Runs share one save, so run them one at a time.
+
+Each entry in `result.json.captures` describes one saved PNG, for example:
+
+```json
+{ "index": 35, "gameFrame": 170, "activeStep": 4, "stepDo": "use", "stepElapsed": 14 }
+```
+
+`index` is the zero-based PNG filename (`35` means `frames/0035.png`). `gameFrame` counts game updates since entering the world, including warmup, using the same counter as the top-level `frames`. `activeStep` is the zero-based index in the scenario's `steps` array; `stepDo` is its verb. `stepElapsed` is the number of game updates since that step began (`0` on its first update). Metadata is sampled when the PNG is saved, so it describes the step active for that drawing, even when recording spans several steps. After all steps finish, `activeStep`, `stepDo` and `stepElapsed` are `null` while remaining captures complete. Multiple `capture` steps share one continuous PNG index.
 
 ## Scenarios
 

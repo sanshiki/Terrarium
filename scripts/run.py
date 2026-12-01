@@ -77,7 +77,7 @@ def make_artifacts(run: Path) -> None:
     if not frames:
         return
     try:
-        from PIL import Image
+        from PIL import Image, ImageDraw, ImageFont
     except ImportError:
         print("Pillow missing: pip install -r scripts/requirements.txt (skipping GIF/contact sheet)")
         return
@@ -87,14 +87,22 @@ def make_artifacts(run: Path) -> None:
     small[0].save(run / "anim.gif", save_all=True, append_images=small[1:], duration=100, loop=0)
 
     n = min(12, len(imgs))
-    picks = [imgs[round(i * (len(imgs) - 1) / max(1, n - 1))] for i in range(n)]
+    picks = [round(i * (len(imgs) - 1) / max(1, n - 1)) for i in range(n)]
     tw = 480
-    th = int(picks[0].height * tw / picks[0].width)
+    th = int(imgs[0].height * tw / imgs[0].width)
+    label_height = 32
     cols = 3
     rows = (n + cols - 1) // cols
-    sheet = Image.new("RGB", (cols * tw, rows * th), (0, 0, 0))
-    for i, im in enumerate(picks):
-        sheet.paste(im.resize((tw, th)), ((i % cols) * tw, (i // cols) * th))
+    sheet = Image.new("RGB", (cols * tw, rows * (th + label_height)), (0, 0, 0))
+    font = ImageFont.load_default()
+    for i, frame_index in enumerate(picks):
+        x, y = (i % cols) * tw, (i // cols) * (th + label_height)
+        sheet.paste(imgs[frame_index].resize((tw, th)), (x, y))
+        # Use the PNG's actual index, since the sheet samples frames and gaps are possible.
+        label = f"f{frames[frame_index].stem}"
+        badge = Image.new("RGB", (tw // 2, label_height // 2), (0, 0, 0))
+        ImageDraw.Draw(badge).text((4, 1), label, fill="white", font=font)
+        sheet.paste(badge.resize((tw, label_height), Image.Resampling.NEAREST), (x, y + th))
     sheet.save(run / "contact_sheet.png")
 
 
