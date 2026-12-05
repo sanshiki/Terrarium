@@ -27,6 +27,17 @@ from project import load_project
 from observations import verify
 from validators import run_validators
 
+def read_client_result(path, returncode):
+    if returncode != 0:
+        raise RuntimeError(f"client exited unsuccessfully: {returncode}; result: {path}")
+    if not path.exists():
+        raise RuntimeError(f"client exited {returncode} without a scenario result: {path}")
+    result = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(result, dict) or not isinstance(result.get("success"), bool):
+        raise ValueError(f"invalid scenario result: {path}")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run isolated local multiplayer agent scenarios.")
     parser.add_argument("scenario")
@@ -44,6 +55,8 @@ def main():
     parser.add_argument("--observer", action="store_true")
     parser.add_argument("--observer-scenario")
     parser.add_argument("--late-observer-barrier")
+    parser.add_argument("--reconnect-client-scenario", help="after the first client exits, reconnect the same copied character and run this scenario")
+    parser.add_argument("--reconnect-delay", type=float, default=2, help="seconds to leave the first client disconnected (0..60)")
     parser.add_argument("--control-trace", action="store_true")
     parser.add_argument("--sync-trace", action="store_true")
     parser.add_argument("--no-workshop", action="store_true")
@@ -64,6 +77,10 @@ def main():
         parser.error("--capture-type requires --observer")
     if args.late_observer_barrier and not args.observer_scenario:
         parser.error("--late-observer-barrier requires --observer-scenario")
+    if not math.isfinite(args.reconnect_delay) or not 0 <= args.reconnect_delay <= 60:
+        parser.error("--reconnect-delay must be finite and between 0 and 60 seconds")
+    if args.reconnect_client_scenario and args.observer_scenario:
+        parser.error("client reconnect currently requires a passive observer")
     tml = find_tml_dir()
     run = terrarium_dir() / "multiplayer" / datetime.now().strftime("%Y%m%d-%H%M%S")
     run.mkdir(parents=True, exist_ok=True)
@@ -86,7 +103,9 @@ def main():
                     raise RuntimeError(f"Build failed for {source.name}; see {run / 'build.log'}")
     write_json(save_dir() / "Mods/enabled.json", list(dict.fromkeys(dependencies + names)))
     write_json(run / "run-manifest.json", {"scenario": args.scenario, "source_mods": [str(m) for m in sources],
-                                           "test_adapters": [str(m) for m in adapters], "requested_mods": names})
+                                           "test_adapters": [str(m) for m in adapters], "requested_mods": names,
+                                           "reconnect_client_scenario": args.reconnect_client_scenario,
+                                           "reconnect_delay_seconds": args.reconnect_delay})
     ensure_window_config(tml)
     config = json.loads(args.validation_config.read_text(encoding="utf-8")) if args.validation_config else {}
     write_json(run / "validation-config.json", config)
@@ -201,10 +220,30 @@ def main():
             if args.observer_scenario:
                 observer.wait(timeout=args.timeout)
             time.sleep(1)
-            result_path = run / "result.json"
-            if not result_path.exists():
-                raise RuntimeError(f"client exited {client.returncode} without a scenario result")
-            result = json.loads(result_path.read_text(encoding="utf-8"))
+            result = read_client_result(run / "result.json", client.returncode)
+            reconnect_result = None
+            if args.reconnect_client_scenario:
+                if not result["success"]:
+                    raise RuntimeError("first client scenario failed; reconnect was not attempted")
+                disconnected_at = time.monotonic()
+                time.sleep(args.reconnect_delay)
+                if server.poll() is not None or (observer is not None and observer.poll() is not None):
+                    raise RuntimeError("server or observer exited before client reconnect")
+                second_run = run / "reconnected-client"
+                second_env = dict(client_env, TERRARIUM_RUN_DIR=str(second_run),
+                                  TERRARIUM_SCENARIO=args.reconnect_client_scenario)
+                if args.sync_trace:
+                    second_env["TERRARIUM_PROJECTILE_SYNC_TRACE"] = str(run / "reconnected-sync.jsonl")
+                write_json(run / "reconnect.json", {"character": "Tester", "mode": "scenario-exit",
+                           "first_client_exit": client.returncode,
+                           "disconnected_seconds": time.monotonic() - disconnected_at,
+                           "second_scenario": args.reconnect_client_scenario})
+                with (run / "reconnected-client.log").open("w", encoding="utf-8") as second_log:
+                    client = subprocess.Popen(client_args, cwd=tml, env=second_env,
+                                              stdout=second_log, stderr=subprocess.STDOUT)
+                    client.wait(timeout=args.timeout)
+                reconnect_result = read_client_result(second_run / "result.json", client.returncode)
+                time.sleep(1)
             observer_result = None
             if args.observer_scenario:
                 observer_result_path = run / "observer-test" / "result.json"
@@ -212,6 +251,10 @@ def main():
                     raise RuntimeError("second player exited without a scenario result")
                 observer_result = json.loads(observer_result_path.read_text(encoding="utf-8"))
             verification = verify(run, args, result, observer_result)
+            if reconnect_result is not None:
+                verification["reconnected_client_success"] = reconnect_result["success"]
+                verification["checks"].append(("reconnected client scenario passed", reconnect_result["success"],
+                                                str(run / "reconnected-client" / "result.json")))
             verification["checks"].extend(run_validators(run, args.validator, args.timeout))
             (run / "verification.json").write_text(json.dumps(verification, indent=2), encoding="utf-8")
             print(json.dumps(verification))

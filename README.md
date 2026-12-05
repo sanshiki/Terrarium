@@ -162,7 +162,7 @@ Terrarium does nothing unless the environment variable `TERRARIUM_RUN_DIR` is se
 
 ## Limits
 
-- Single player and isolated local dedicated-server/client tests are supported. WAN latency, packet loss and reconnect simulation are not implemented.
+- Single player and isolated local dedicated-server/client tests are supported. The multiplayer runner can exit and reconnect the same copied client character while keeping the local server and passive observer alive. WAN latency, packet loss and abrupt network interruption are not simulated.
 - Input supports mouse buttons, aiming and horizontal movement. Adapters can register additional namespaced scenario steps.
 - Every run is a cold start. Bugs that only appear on the first use after entering a world, such as lazily loaded assets, show up here and are easy to miss in normal play. See [skill/terrarium.md](skill/terrarium.md).
 - Windows only so far, and tested with tML `1.4.4.9+2026.09.3.1`. The Steam and Linux or macOS lookup paths in `common.py` are untested.
@@ -189,3 +189,11 @@ examples/ExampleTestAdapter/   independent extension self-check
 
 Extension architecture, multiplayer commands and independent checks: [Docs/Extending.md](Docs/Extending.md).
 Directory responsibilities and diagnostic activation: [Docs/Architecture.md](Docs/Architecture.md).
+
+### Reconnect a client
+
+```powershell
+python scripts/run_multiplayer.py --no-mod --observer --no-workshop --reconnect-client-scenario MultiplayerSmoke MultiplayerSmoke
+```
+
+The first scenario must pass and exit its client process. After `--reconnect-delay` seconds (default 2, bounded to 0..60), the runner starts a new client with the same isolated character against the still-running server. The second scenario has its own result and frames under `reconnected-client/`; both results must pass. `reconnect.json` records the process-exit mode and disconnected delay. Server and observer traces remain continuous. Content cleanup and state expectations belong in consumer scenarios or validators. Active observer scenarios are currently incompatible with this option. This tests a client process exit and rejoin, not abrupt packet loss or a live client's in-process reconnect UI.
