@@ -26,6 +26,7 @@ from common import ensure_window_config, restore_test_save, write_json
 from project import load_project
 from observations import verify
 from validators import run_validators
+from tcp_relay import TcpRelay
 
 def read_client_result(path, returncode):
     if returncode != 0:
@@ -35,6 +36,17 @@ def read_client_result(path, returncode):
     result = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(result, dict) or not isinstance(result.get("success"), bool):
         raise ValueError(f"invalid scenario result: {path}")
+    return result
+
+
+def read_checkpoint(path, name):
+    result = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(result, dict) or result.get("completed") is not False or result.get("checkpoint") != name:
+        raise ValueError("invalid or completed disconnect checkpoint")
+    assertions = result.get("asserts")
+    if (result.get("success") is not True or not isinstance(assertions, list) or not assertions
+            or any(a.get("passed") is not True for a in assertions) or result.get("errors") != []):
+        raise ValueError("disconnect checkpoint did not pass its preconditions")
     return result
 
 
@@ -57,6 +69,10 @@ def main():
     parser.add_argument("--late-observer-barrier")
     parser.add_argument("--reconnect-client-scenario", help="after the first client exits, reconnect the same copied character and run this scenario")
     parser.add_argument("--reconnect-delay", type=float, default=2, help="seconds to leave the first client disconnected (0..60)")
+    parser.add_argument("--client-latency-ms", type=float, default=0, help="base delay per direction for the main client's TCP stream (0..1000)")
+    parser.add_argument("--client-jitter-ms", type=float, default=0, help="uniform +/- delay variation, with TCP ordering preserved (0..1000)")
+    parser.add_argument("--network-seed", type=int, default=1)
+    parser.add_argument("--disconnect-client-at-checkpoint", help="force-close the main client's transport at this passing checkpoint, then reconnect")
     parser.add_argument("--control-trace", action="store_true")
     parser.add_argument("--sync-trace", action="store_true")
     parser.add_argument("--no-workshop", action="store_true")
@@ -81,6 +97,11 @@ def main():
         parser.error("--reconnect-delay must be finite and between 0 and 60 seconds")
     if args.reconnect_client_scenario and args.observer_scenario:
         parser.error("client reconnect currently requires a passive observer")
+    if any(not math.isfinite(v) or not 0 <= v <= 1000 for v in (args.client_latency_ms, args.client_jitter_ms)):
+        parser.error("client latency and jitter must be finite and between 0 and 1000 ms")
+    if args.disconnect_client_at_checkpoint and (not args.reconnect_client_scenario or
+            not all(c.isalnum() or c == "_" for c in args.disconnect_client_at_checkpoint)):
+        parser.error("forced disconnect requires --reconnect-client-scenario and a simple checkpoint name")
     tml = find_tml_dir()
     run = terrarium_dir() / "multiplayer" / datetime.now().strftime("%Y%m%d-%H%M%S")
     run.mkdir(parents=True, exist_ok=True)
@@ -163,6 +184,7 @@ def main():
         for command in (server_args, client_args, observer_args):
             command.extend(["-steamworkshopfolder", "none"])
     server = client = observer = None
+    relay = None
     try:
         with (run / "server.log").open("w", encoding="utf-8") as slog, (run / "client.log").open("w", encoding="utf-8") as clog, (run / "observer.log").open("w", encoding="utf-8") as olog:
             flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -179,6 +201,9 @@ def main():
                 time.sleep(0.5)
             else:
                 raise TimeoutError("server did not listen")
+            if args.client_latency_ms or args.client_jitter_ms or args.disconnect_client_at_checkpoint:
+                relay = TcpRelay(port, args.client_latency_ms, args.client_jitter_ms, args.network_seed).start()
+                client_args[client_args.index("-port") + 1] = str(relay.port)
             if args.late_observer_barrier:
                 client = subprocess.Popen(client_args, cwd=tml, env=client_env, stdout=clog, stderr=subprocess.STDOUT)
                 deadline = time.monotonic() + args.timeout
@@ -216,11 +241,29 @@ def main():
                     raise TimeoutError("observer did not join")
             if client is None:
                 client = subprocess.Popen(client_args, cwd=tml, env=client_env, stdout=clog, stderr=subprocess.STDOUT)
-            client.wait(timeout=args.timeout)
+            checkpoint = None
+            if args.disconnect_client_at_checkpoint:
+                checkpoint_path = run / "checkpoints" / (args.disconnect_client_at_checkpoint + ".json")
+                deadline = time.monotonic() + args.timeout
+                while not checkpoint_path.exists() and time.monotonic() < deadline:
+                    if client.poll() is not None:
+                        raise RuntimeError("client exited before disconnect checkpoint")
+                    time.sleep(0.1)
+                if not checkpoint_path.exists():
+                    raise TimeoutError("client did not reach disconnect checkpoint")
+                checkpoint = read_checkpoint(checkpoint_path, args.disconnect_client_at_checkpoint)
+                relay.disconnect()
+                # The test owns this client process; stop it after disrupting its
+                # transport, then relaunch the copied character in a fresh process.
+                if client.poll() is None:
+                    kill_tree(client)
+                client.wait(timeout=15)
+            else:
+                client.wait(timeout=args.timeout)
             if args.observer_scenario:
                 observer.wait(timeout=args.timeout)
             time.sleep(1)
-            result = read_client_result(run / "result.json", client.returncode)
+            result = checkpoint if checkpoint is not None else read_client_result(run / "result.json", client.returncode)
             reconnect_result = None
             if args.reconnect_client_scenario:
                 if not result["success"]:
@@ -234,7 +277,7 @@ def main():
                                   TERRARIUM_SCENARIO=args.reconnect_client_scenario)
                 if args.sync_trace:
                     second_env["TERRARIUM_PROJECTILE_SYNC_TRACE"] = str(run / "reconnected-sync.jsonl")
-                write_json(run / "reconnect.json", {"character": "Tester", "mode": "scenario-exit",
+                write_json(run / "reconnect.json", {"character": "Tester", "mode": "forced-transport-close" if checkpoint is not None else "scenario-exit",
                            "first_client_exit": client.returncode,
                            "disconnected_seconds": time.monotonic() - disconnected_at,
                            "second_scenario": args.reconnect_client_scenario})
@@ -251,6 +294,17 @@ def main():
                     raise RuntimeError("second player exited without a scenario result")
                 observer_result = json.loads(observer_result_path.read_text(encoding="utf-8"))
             verification = verify(run, args, result, observer_result)
+            if checkpoint is not None:
+                verification["checks"][0] = ("client checkpoint passed before transport disruption", True, str(checkpoint_path))
+                verification["first_client_completed"] = False
+            if relay is not None:
+                verification["network"] = dict(relay.stats)
+                verification["checks"].append(("relay forwarded bytes in both directions", all(relay.stats[k] > 0 for k in
+                    ("client_to_server_bytes", "server_to_client_bytes")), dict(relay.stats)))
+                verification["checks"].append(("relay remained healthy", relay.error is None, str(relay.error)))
+                if checkpoint is not None:
+                    verification["checks"].append(("relay forced transport disconnect", relay.stats["forced_disconnects"] > 0,
+                                                    relay.stats["forced_disconnects"]))
             if reconnect_result is not None:
                 verification["reconnected_client_success"] = reconnect_result["success"]
                 verification["checks"].append(("reconnected client scenario passed", reconnect_result["success"],
@@ -270,6 +324,11 @@ def main():
         for proc in (client, observer, server):
             if proc is not None and proc.poll() is None:
                 kill_tree(proc)
+        if relay is not None:
+            try:
+                relay.close()
+            finally:
+                write_json(run / "network.json", relay.stats)
 
 
 if __name__ == "__main__":

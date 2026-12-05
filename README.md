@@ -162,7 +162,7 @@ Terrarium does nothing unless the environment variable `TERRARIUM_RUN_DIR` is se
 
 ## Limits
 
-- Single player and isolated local dedicated-server/client tests are supported. The multiplayer runner can exit and reconnect the same copied client character while keeping the local server and passive observer alive. WAN latency, packet loss and abrupt network interruption are not simulated.
+- Single player and isolated local dedicated-server/client tests are supported. The multiplayer runner can exit and reconnect the same copied client character while keeping the local server and passive observer alive. A loopback TCP relay can delay the main client stream and force-close it at a passing checkpoint. IP packet loss/retransmission and real WAN conditions are not simulated.
 - Input supports mouse buttons, aiming and horizontal movement. Adapters can register additional namespaced scenario steps.
 - Every run is a cold start. Bugs that only appear on the first use after entering a world, such as lazily loaded assets, show up here and are easy to miss in normal play. See [skill/terrarium.md](skill/terrarium.md).
 - Windows only so far, and tested with tML `1.4.4.9+2026.09.3.1`. The Steam and Linux or macOS lookup paths in `common.py` are untested.
@@ -197,3 +197,13 @@ python scripts/run_multiplayer.py --no-mod --observer --no-workshop --reconnect-
 ```
 
 The first scenario must pass and exit its client process. After `--reconnect-delay` seconds (default 2, bounded to 0..60), the runner starts a new client with the same isolated character against the still-running server. The second scenario has its own result and frames under `reconnected-client/`; both results must pass. `reconnect.json` records the process-exit mode and disconnected delay. Server and observer traces remain continuous. Content cleanup and state expectations belong in consumer scenarios or validators. Active observer scenarios are currently incompatible with this option. This tests a client process exit and rejoin, not abrupt packet loss or a live client's in-process reconnect UI.
+
+### Inject stream delay or a transport disconnect
+
+```powershell
+python scripts/run_multiplayer.py --no-mod --observer --no-workshop --client-latency-ms 60 --client-jitter-ms 25 --disconnect-client-at-checkpoint ready --reconnect-client-scenario MultiplayerSmoke MultiplayerDisconnectSmoke
+```
+
+`--client-latency-ms` sets a base delay per direction and `--client-jitter-ms` applies uniform +/- jitter (each 0..1000 ms). `--network-seed` defaults to 1. Only the main client uses the loopback relay; the observer connects directly. It preserves byte contents and TCP ordering, with a bounded queue. `network.json` records byte counts, scheduled delay range, connections and injected disconnects. These values describe stream-chunk scheduling, not measured WAN ping or IP packet behavior.
+
+A scenario can write `{"do":"checkpoint","name":"ready"}` followed by a long wait. The checkpoint is an atomic snapshot under `checkpoints/`, explicitly `completed:false`; it is not `result.json` and never represents a completed scenario. `--disconnect-client-at-checkpoint` requires a passing, nonempty assertion snapshot and `--reconnect-client-scenario`. The runner closes the current transport without a game-level disconnect handshake, stops its owned test client process, then reconnects that copied character. The aggregate report labels the pre-disconnect checkpoint separately from the completed second scenario. This covers transport loss followed by a new client process; the game's in-process reconnect UI is not driven.

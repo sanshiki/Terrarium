@@ -1,0 +1,86 @@
+{
+  "name": "MultiplayerDisconnectSmoke",
+  "steps": [
+    {
+      "do": "clear_npcs",
+      "town": true
+    },
+    {
+      "do": "place_test_tiles",
+      "tile": "stone",
+      "offset": [
+        12,
+        -3
+      ],
+      "size": [
+        3,
+        1
+      ]
+    },
+    {
+      "do": "assert",
+      "name": "server placed requested tiles",
+      "check": "tile_active",
+      "offset": [
+        192,
+        -48
+      ]
+    },
+    {
+      "do": "spawn_test_npc",
+      "offset": [
+        80,
+        -80
+      ]
+    },
+    {
+      "do": "assert",
+      "name": "server spawned tracked target",
+      "check": "npc_count",
+      "min": 1,
+      "max": 1
+    },
+    {
+      "do": "spawn_projectile",
+      "type": "WoodenArrowFriendly",
+      "offset": [
+        -160,
+        -100
+      ],
+      "velocity": [
+        1,
+        0
+      ]
+    },
+    {
+      "do": "assert",
+      "name": "vanilla projectile active",
+      "check": "projectile_count",
+      "type": "WoodenArrowFriendly",
+      "min": 1,
+      "max": 1
+    },
+    {
+      "do": "capture",
+      "every": 6,
+      "count": 12
+    },
+    {
+      "do": "wait",
+      "frames": 90
+    },
+    {
+      "do": "assert",
+      "name": "player alive",
+      "check": "player_alive"
+    },
+    {
+      "do": "checkpoint",
+      "name": "ready"
+    },
+    {
+      "do": "wait",
+      "frames": 36000
+    }
+  ]
+}

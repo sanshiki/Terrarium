@@ -67,6 +67,7 @@ namespace TerrariumCore
 			["capture"] = () => new Steps.CaptureStep(),
 			["assert"] = () => new Steps.AssertStep(),
 			["barrier"] = () => new Steps.BarrierStep(),
+			["checkpoint"] = () => new Steps.CheckpointStep(),
 			["set_config_field"] = () => new Steps.SetConfigFieldStep(),
 		};
 
