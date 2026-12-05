@@ -56,9 +56,9 @@ def main() -> int:
 
     save = save_dir()
     save.mkdir(parents=True, exist_ok=True)
-    created = ensure_window_config()
+    updated = ensure_window_config(tml)
     written = restore_test_save(force=args.reset)
-    step(True, f"isolated save at {save} (config {'created' if created else 'kept'}, "
+    step(True, f"isolated save at {save} (config {'updated' if updated else 'already configured'}, "
                f"{'restored ' + ', '.join(written) if written else 'Tester and Arena already present'})")
     print(f"       run state: {terrarium_dir()}")
 

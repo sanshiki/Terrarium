@@ -20,6 +20,8 @@ namespace TerrariumCore.Steps
 		{
 			remaining = Get("frames", 30);
 			release = Get("release", true);
+			ctx.LastUseStart = ctx.Player.Center;
+			TerrariumPlayer.HoldMovement(Get("move", 0));
 
 			var world = Get<float[]>("aim_world");
 			var aim = Get("aim", new float[] { 160f, 0f });
@@ -50,7 +52,10 @@ namespace TerrariumCore.Steps
 			// release:false keeps the button down into later steps (for asserts mid-hold);
 			// the run releases all input when it finishes.
 			if (release)
+			{
 				TerrariumPlayer.HoldUse(false, right);
+				TerrariumPlayer.HoldMovement(0);
+			}
 			return true;
 		}
 	}

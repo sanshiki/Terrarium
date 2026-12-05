@@ -83,6 +83,8 @@ namespace TerrariumCore
 
 			if (ctx.Frame < WarmupFrames)
 				return;
+			if (ctx.Frame == WarmupFrames)
+				ctx.PlayerOrigin = ctx.Player.position;
 
 			try
 			{

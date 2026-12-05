@@ -1,0 +1,5 @@
+displayName = Terrarium Example Test Adapter
+author = Terrarium contributors
+version = 0.1
+modReferences = TerrariumCore
+buildIgnore = TerrariumTests/*, *.md

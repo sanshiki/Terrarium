@@ -2,16 +2,16 @@
 
 Terrarium lets a coding agent (or you) test a tModLoader mod in the real game with one command. It builds the mod, starts tML with an isolated test character and world, plays a JSON scenario, then writes screenshots, an animated GIF, logs and assertion results to disk and closes the game. The agent reads the results and keeps editing. Nobody has to press Build + Reload or walk into a world by hand.
 
-The mod under test needs no test code and no dependency on Terrarium. Only a folder of scenario files, `TerrariumTests/*.json`, is added to it.
+Basic scenarios need no test code or runtime dependency in the mod under test. Project-specific C# checks belong in separate test adapters, loaded through a consumer-owned manifest. Terrarium core stays independent of those projects.
 
 ```
 python scripts/run.py --mod-src ../MyMod MyScenario
 ```
 
 ```
-# Terrarium run: SunbringerFlagSwing
+# Terrarium run: MyScenario
 status: **passed**
-- [x] flag projectile exists while held: count=1
+- [x] projectile exists while held: count=1
 frames: 40
 ```
 
@@ -34,6 +34,8 @@ python TerrariumCore/scripts/setup.py
 `setup.py` checks Python, installs Pillow if needed, finds your tML install (environment variable, then `ModSources/tModLoader.targets`, then your Steam libraries), prepares the isolated save with the test character **Tester** and world **Arena** from `assets/`, builds Terrarium and runs the `Smoke` scenario as a self-check. A game window opens for about half a minute. It prints `Terrarium is ready` and exits with code 0 when everything works, and it is safe to run again. Use `--skip-check` to skip starting the game and `--reset` to put Tester and Arena back to their pristine state.
 
 The isolated save is separate from your normal one and holds only Terrarium, the mod under test and its dependencies, so your other mods and worlds are never touched.
+
+Before each setup or run, Terrarium merges its window, audio and automation settings into the isolated `config.json`, preserving other keys. It reads the installed tML build version to mark welcome/update notices as seen and disables tML's new/updated/removed mod notifications, allowing unattended startup on a fresh save or after mod changes. Custom startup dialogs created by other mods may still need their own configuration.
 
 If tML is not found, set `TERRARIUM_TML_DIR` to the folder that contains `tModLoader.dll`. Set `TERRARIUM_HOME` to keep the run state (`.terrarium/`) somewhere other than the repository folder.
 
@@ -58,7 +60,15 @@ python scripts/run.py --no-mod Smoke
 | `--no-mod` | enable Terrarium only |
 | `--timeout` | seconds before a stuck game is killed (default 180) |
 | `--skip-build` | reuse the `.tmod` files from the last build |
+| `--test-mod-src` | additional independent test adapter source; repeatable; project manifests may declare these automatically |
+| `--no-workshop` | enable only explicitly prepared local mods |
+| `--draw-allocation-trace` | record the managed allocation delta across projectile drawing hooks |
+| `--trace-types` | filter trace content by comma-separated names or qualified `Mod/Name` |
 | `--keep-save` | do not put the pristine Tester and Arena back before the run |
+| `--keep-runs` | maximum retained runs (default 20; 0 disables this limit) |
+| `--max-run-gib` | maximum run history size in GiB (default 2; 0 disables this limit) |
+| `--max-run-days` | maximum run age in days (default 7; 0 disables this limit) |
+| `--no-cleanup` | disable automatic history cleanup for this invocation |
 
 A scenario name is looked up in `<mod-src>/TerrariumTests/` and then in Terrarium's own `scenarios/`.
 
@@ -79,6 +89,23 @@ Results go to `.terrarium/runs/<timestamp>/`, and `.terrarium/runs/latest` point
 | `client.log` | the game log of this run |
 
 While a run is in progress, leave the game window alone. Runs share one save, so run them one at a time.
+
+`run.py` cleans old timestamp directories in `runs/` before starting and after finishing,
+oldest first when any retention limit is exceeded. This includes screenshots and GIFs as well
+as logs. The newest run, `latest` target, current run, directories containing a `.keep` file,
+unfinished runs modified within 24 hours, and trees containing links are protected. Protected
+runs can exceed the limits; cleanup prints a notice in that case. Copy important results outside
+`runs/`, or create an empty `.keep` file inside their run directory. Other state such as `save/`
+and `multiplayer/` is outside this policy. `TERRARIUM_HOME` also applies to cleanup.
+
+Preview existing history cleanup without launching the game, then apply the same policy:
+
+```sh
+python scripts/cleanup.py
+python scripts/cleanup.py --apply
+```
+
+The cleanup command accepts `--keep-runs`, `--max-run-gib`, and `--max-run-days` too.
 
 Each entry in `result.json.captures` describes one saved PNG, for example:
 
@@ -122,7 +149,7 @@ Content is looked up by name at runtime (`"ModName/ClassName"`, or a vanilla nam
 
 All arguments and defaults are listed in [skill/terrarium.md](skill/terrarium.md). Example scenarios are in [scenarios/](scenarios/).
 
-To add a verb, create a class in `Steps/` that derives from `Step`, and register its name in `Scenario.cs`.
+Add shared verbs in `Steps/` and register them in `Runtime/Scenario.cs`. Consumer-specific verbs belong in independent adapters registered through `Extensibility/TerrariumExtensions.cs`.
 
 ## What a run does
 
@@ -135,8 +162,8 @@ Terrarium does nothing unless the environment variable `TERRARIUM_RUN_DIR` is se
 
 ## Limits
 
-- Single player only. Multiplayer (host and client decisions, sync) is planned as a later stage.
-- Input is limited to holding the left or right mouse button and aiming the cursor.
+- Single player and isolated local dedicated-server/client tests are supported. WAN latency, packet loss and reconnect simulation are not implemented.
+- Input supports mouse buttons, aiming and horizontal movement. Adapters can register additional namespaced scenario steps.
 - Every run is a cold start. Bugs that only appear on the first use after entering a world, such as lazily loaded assets, show up here and are easy to miss in normal play. See [skill/terrarium.md](skill/terrarium.md).
 - Windows only so far, and tested with tML `1.4.4.9+2026.09.3.1`. The Steam and Linux or macOS lookup paths in `common.py` are untested.
 - `assets/` was made by that tML version. Older tML versions may refuse to load it.
@@ -145,16 +172,20 @@ Terrarium does nothing unless the environment variable `TERRARIUM_RUN_DIR` is se
 
 ```
 TerrariumCore.cs, build.txt   mod entry and metadata
-TerrariumSystem.cs            loads the scenario, runs steps per frame, writes the result, exits the game
-TerrariumPlayer.cs            simulated use button and cursor
-Capture.cs                    back-buffer frame recording
-Scenario.cs                   step base class, verb registry, JSON loading
+Runtime/                      scenario execution, context and simulated input
+Capture/                      back-buffer recording and capture metadata
+Diagnostics/                  optional input, allocation, sync-hook and world-state traces
+Fixtures/                     reusable test NPC setup, synchronization and hit tracking
+Networking/                   test command routing and client acknowledgements
+Extensibility/                public adapter registration and observation APIs
 Steps/                        one file per scenario verb
 scenarios/                    scenarios bundled with Terrarium
 assets/                       the pristine test character (Tester) and world (Arena)
 scripts/                      run.py, setup.py, common.py
 skill/terrarium.md            instructions for an agent
-Docs/                         design notes (Chinese)
+Docs/Extending.md              adapter, observation and validator contracts
+examples/ExampleTestAdapter/   independent extension self-check
 ```
 
-Design background and decisions: [Docs/Terrarium-agent-in-the-loop-workflow.md](Docs/Terrarium-agent-in-the-loop-workflow.md).
+Extension architecture, multiplayer commands and independent checks: [Docs/Extending.md](Docs/Extending.md).
+Directory responsibilities and diagnostic activation: [Docs/Architecture.md](Docs/Architecture.md).

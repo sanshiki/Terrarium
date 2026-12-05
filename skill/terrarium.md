@@ -30,10 +30,20 @@ python scripts/run.py --mod-src <path to the mod under test> <scenario>
 - `--no-mod` tests Terrarium alone (for example `Smoke`).
 - `--timeout <seconds>` kills the game when it hangs. Default 180.
 - `--skip-build` reuses the `.tmod` files from the last build.
+- History is automatically pruned before and after each run: at most 20 runs, 2 GiB,
+  and 7 days. `--keep-runs`, `--max-run-gib`, and `--max-run-days` override these limits
+  (0 disables that limit); `--no-cleanup` disables pruning for this invocation.
+  The newest/latest/current run, `.keep`-marked runs, unfinished runs updated within
+  24 hours, and trees containing links are protected and may exceed the limits.
+  Copy important results elsewhere or create a `.keep` file inside the run directory.
+  `python scripts/cleanup.py` previews cleanup; add `--apply` to delete old results.
+  Cleanup only manages timestamp directories in `runs/`, respecting `TERRARIUM_HOME`.
 
 If the mod under test lists `modReferences` or `weakReferences` in `build.txt`, `run.py` copies those mods into the isolated save from the Workshop folder or the player's `Mods` folder. A dependency that cannot be found is named in `summary.md`; ask the user to install it or set `TERRARIUM_MODS_DIRS`.
 
 A run takes roughly 20 to 60 seconds. It opens a 1280x720 game window and closes it by itself. Do not close or click the window while it runs.
+
+Setup and each run merge automation settings into the isolated `config.json`. tML welcome/update notices are marked as seen for the installed build, and new/updated/removed mod notifications are disabled. Other mods' custom startup dialogs may need separate configuration.
 
 Do not use `dotnet build` to validate. The run builds through tML's own `-build`, which is the authority for this project.
 
@@ -108,11 +118,17 @@ Each run launches a fresh game and plays the scenario about a second after the w
 - **A missing visual on the first use is a lead, not a verdict.** Before blaming the rendering code, run the same scenario with a warm-up: use the item once, `wait`, then do the action under test. If the second use looks right and the first does not, suspect lazy loading. If both look wrong, the problem is in the drawing or the state logic.
 - **To test the warmed-up state**, put a throwaway use of the item at the start of the scenario. To test what a new player sees, leave it out. Say in the scenario `name` or in your report which one you tested.
 - **Look at the frames, not only the asserts.** A projectile can exist and pass `projectile_count` while its cloth, trail or glow is not drawn. When a visual is missing, log the draw inputs (texture size, quality gate, bounds) from the mod under test, run again, read `client.log`, then remove the log line.
-- **Keep the crop large enough.** `crop` is centred on the player. A raised flag pole tip can be 300 pixels above the player, so a 360-pixel-high crop cuts it off. Omit `crop` when you are not sure where the effect will be.
+- **Keep the crop large enough.** `crop` is centred on the player. A large projectile can extend 300 pixels above the player, so a 360-pixel-high crop cuts it off. Omit `crop` when you are not sure where the effect will be.
 
 ## Limits
 
-- Single player only. Multiplayer is not covered yet.
-- The only input is holding the left or right mouse button and aiming the cursor. Other verbs are added to `Steps/` on demand, one file per verb, and registered in `Scenario.cs`.
+- Single-player and local dedicated-server/client scenarios are supported; real network latency, packet loss and reconnect simulation are not covered.
+- Inputs include mouse buttons, aiming and horizontal movement. Register project-specific steps through a separate adapter rather than adding consumer branches to core.
 - Do not run two runs at once. They share one save and one tML log.
 - `tModLoader-Logs/client.log` in the tML install is rewritten on each launch. `run.py` copies it into the run folder, so read the copy.
+
+## Test adapters and local multiplayer
+
+Keep consumer-specific state decoding, private-field inspection and specialized GPU probes outside this repository. A consumer may declare separate test mods through `TerrariumTests/terrarium.json`; both runners discover and build them. Register namespaced steps and read-only probes through `TerrariumExtensions`, disposing registrations on unload. The production mod needs no Terrarium dependency.
+
+`scripts/run_multiplayer.py --no-mod --observer --no-workshop MultiplayerSmoke` verifies local server/client operation independently. Consumer assertions run through external validator scripts; core records raw state and extension payloads. See [Docs/Extending.md](../Docs/Extending.md) for the full API, JSON report contract and runnable example adapter.

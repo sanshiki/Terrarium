@@ -1,0 +1,9 @@
+{
+  "name": "ExtensionSmoke",
+  "steps": [
+    {"do": "example:check"},
+    {"do": "assert", "name": "player alive", "check": "player_alive"},
+    {"do": "capture", "every": 6, "count": 6},
+    {"do": "wait", "frames": 36}
+  ]
+}

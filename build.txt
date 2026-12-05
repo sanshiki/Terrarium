@@ -1,4 +1,4 @@
 displayName = Terrarium Core
 author = Sanshiki
 version = 0.1
-buildIgnore = assets/*, scripts/*, scenarios/*, skill/*, Docs/*, .terrarium/*, *.md
+buildIgnore = assets/*, scripts/*, scenarios/*, examples/*, skill/*, Docs/*, .terrarium/*, *.md

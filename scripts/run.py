@@ -16,19 +16,23 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from cleanup import add_retention_options, cleanup_runs, policy_from_args
+from project import load_project
 from common import (MOD_NAME, PLAYER_NAME, REPO_DIR, WORLD_NAME, check_folder_name, find_dependency,
                     ensure_window_config, find_tml_dir, mod_dependencies, restore_test_save, save_dir,
                     terrarium_dir,
                     tml_command, tml_env, write_json)
 
 
-def prepare_dependencies(tml: Path, src: Path, save: Path, log) -> list[str]:
+def prepare_dependencies(tml: Path, src: Path, save: Path, log, provided_mods=()) -> list[str]:
     """Copy the tested mod's modReferences and weakReferences into the isolated save.
 
     tML needs them both to build the mod and to load it. Returns the names that were found."""
     found, missing = [], []
     (save / "Mods").mkdir(parents=True, exist_ok=True)
     for name in mod_dependencies(src):
+        if name in provided_mods:
+            continue
         tmod = find_dependency(name, tml)
         if tmod is None:
             missing.append(name)
@@ -132,20 +136,30 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("scenario")
     ap.add_argument("--mod-src", type=Path, help="source folder of the mod under test")
+    ap.add_argument("--test-mod-src", type=Path, action="append", default=[], help="additional independently built test adapter source (repeatable)")
     ap.add_argument("--no-mod", action="store_true", help="enable only Terrarium")
     ap.add_argument("--timeout", type=int, default=180, help="seconds before the game is killed")
     ap.add_argument("--skip-build", action="store_true")
+    ap.add_argument("--no-workshop", action="store_true", help="load only mods copied into the isolated save")
+    ap.add_argument("--draw-allocation-trace", action="store_true", help="measure allocations between projectile PreDraw and PostDraw")
+    ap.add_argument("--trace-types", help="comma-separated projectile names or Mod/Name filters")
     ap.add_argument("--keep-open", action="store_true", help="do not set up auto-exit watchdog kill")
     ap.add_argument("--keep-save", action="store_true",
                     help="do not restore the pristine Tester and Arena from assets/ before the run")
+    add_retention_options(ap)
+    ap.add_argument("--no-cleanup", action="store_true", help="disable automatic run history cleanup")
     args = ap.parse_args()
     if not args.mod_src and not args.no_mod:
         ap.error("give --mod-src or --no-mod")
+    if args.no_mod and (args.mod_src or args.test_mod_src):
+        ap.error("--no-mod cannot be combined with consumer or adapter sources")
 
     check_folder_name()
     tml = find_tml_dir()
     save = save_dir()
     root = terrarium_dir()
+    if not args.no_cleanup:
+        cleanup_runs(root / "runs", policy_from_args(args), apply=True)
     run = root / "runs" / datetime.now().strftime("%Y%m%d-%H%M%S")
     (run / "frames").mkdir(parents=True)
     build_log = open(run / "build.log", "w", encoding="utf-8")
@@ -175,6 +189,8 @@ def main() -> int:
                            capture_output=True)
         print((run / "summary.md").read_text(encoding="utf-8"))
         print(f"\nresults: {run}")
+        if not args.no_cleanup:
+            cleanup_runs(root / "runs", policy_from_args(args), protect=[run], apply=True)
         return code
 
     mods = [REPO_DIR]
@@ -182,6 +198,11 @@ def main() -> int:
     if args.mod_src:
         mods.append(args.mod_src.resolve())
         mod_names.append(args.mod_src.resolve().name)
+    test_mods, project_env = load_project(args.mod_src.resolve() if args.mod_src else None, args.test_mod_src)
+    mods.extend(test_mods)
+    mod_names.extend(source.name for source in test_mods)
+    write_json(run / "run-manifest.json", {"scenario": args.scenario, "source_mods": [str(m) for m in mods],
+                                           "test_adapters": [str(m) for m in test_mods], "requested_mods": mod_names})
 
     # 0. a known starting state: put the pristine Tester and Arena back, so an autosave or an
     #    earlier run can never change what this run starts from
@@ -189,12 +210,11 @@ def main() -> int:
         restore_test_save(force=False)
     else:
         restore_test_save(force=True)
-    ensure_window_config()
 
     # 1. dependencies of the tested mod, then build
     dep_names: list[str] = []
-    if args.mod_src:
-        for d in prepare_dependencies(tml, args.mod_src.resolve(), save, log):
+    for source in mods[1:]:
+        for d in prepare_dependencies(tml, source, save, log, provided_mods=mod_names):
             if d.startswith("!"):
                 notes.append(f"dependency {d[1:]} not found, see build.log")
             else:
@@ -208,15 +228,24 @@ def main() -> int:
     write_json(save / "Mods" / "enabled.json", dep_names + mod_names)
 
     # 2. launch
+    # The server-side build can rewrite config defaults, so merge after all builds.
+    ensure_window_config(tml)
     env = tml_env()
+    env.update(project_env)
     env["TERRARIUM_RUN_DIR"] = str(run)
     env["TERRARIUM_SCENARIO"] = args.scenario
+    if args.draw_allocation_trace:
+        env["TERRARIUM_DRAW_ALLOCATION_TRACE"] = str(run / "draw-allocations.jsonl")
+    if args.trace_types:
+        env["TERRARIUM_TRACE_TYPES"] = args.trace_types
     if args.mod_src:
         env["TERRARIUM_SCENARIO_DIR"] = str(args.mod_src.resolve() / "TerrariumTests")
     # LaunchInitializer: "-skipselect Player:World" picks both by name once mods have loaded
     # and calls WorldGen.playWorld() (-player/-world on the client only matter for -join).
     cmd = tml_command(tml, "-nosteam", "-tmlsavedirectory", str(save),
                       "-skipselect", f"{PLAYER_NAME}:{WORLD_NAME}")
+    if args.no_workshop:
+        cmd.extend(["-steamworkshopfolder", "none"])
     t0 = time.time()
     proc = subprocess.Popen(cmd, cwd=tml, env=env,
                             stdout=open(run / "stdout.log", "w"), stderr=subprocess.STDOUT)

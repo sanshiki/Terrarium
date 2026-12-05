@@ -10,7 +10,7 @@
 
 	<!-- References -->
 	<ItemGroup>
-		
+		<Compile Remove="examples\**\*.cs" />
 	</ItemGroup>
 
 </Project>

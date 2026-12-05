@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -115,13 +116,46 @@ WINDOW_CONFIG = {
 }
 
 
-def ensure_window_config() -> bool:
-    """Write the 1280x720, muted, no-autopause tML config once. Returns True if it was created."""
+def tml_startup_config(tml: Path) -> dict:
+    """Read the installed build identifier, using the same fields as tML's BuildInfo.
+
+    FileVersion is Terraria's version; ProductVersion contains the tML version and preview SHA.
+    Pass the path through the environment so spaces and PowerShell metacharacters stay literal.
+    """
+    env = dict(os.environ, TERRARIUM_TML_ASSEMBLY=str(tml / "tModLoader.dll"))
+    powershell = shutil.which("pwsh") or ("powershell.exe" if os.name == "nt" else "pwsh")
+    try:
+        result = subprocess.run(
+            [powershell, "-NoProfile", "-NonInteractive",
+             "-Command", "[System.Diagnostics.FileVersionInfo]::GetVersionInfo($env:TERRARIUM_TML_ASSEMBLY).ProductVersion"],
+            env=env, capture_output=True, text=True, check=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        sys.exit(f"Cannot read tML build information from {tml / 'tModLoader.dll'}: {e}")
+    identifier = result.stdout.strip()
+    # Example: 1.4.4.9+2026.10.3.1|2026.10|stable|Stable|<sha>|<build date>
+    parts = identifier.partition("+")[2].split("|")
+    if len(parts) != 6 or not re.fullmatch(r"\d+\.\d+(?:\.\d+){0,2}", parts[0]):
+        sys.exit(f"Unrecognized tML build identifier in {tml / 'tModLoader.dll'}: {identifier!r}")
+    settings = {
+        "ShowNewUpdatedModsInfo": False,
+        "SeenFirstLaunchModderWelcomeMessage": True,
+        "LastLaunchedTModLoaderVersion": parts[0],
+        "LastPreviewFreezeNotificationSeen": ".".join(parts[0].split(".")[:2]),
+    }
+    if parts[3].lower() == "preview" and parts[4] != "unknown":
+        settings["LastLaunchedTModLoaderAlphaSha"] = parts[4]
+    return settings
+
+
+def ensure_window_config(tml: Path) -> bool:
+    """Merge automation settings into the isolated config. Return True if it changed."""
     cfg = save_dir() / "config.json"
-    if cfg.exists():
-        return False
-    write_json(cfg, WINDOW_CONFIG)
-    return True
+    existing = json.loads(cfg.read_text(encoding="utf-8-sig")) if cfg.exists() else {}
+    merged = {**existing, **WINDOW_CONFIG, **tml_startup_config(tml)}
+    if merged != existing:
+        write_json(cfg, merged)
+        return True
+    return False
 
 
 def restore_test_save(force: bool = True) -> list[str]:

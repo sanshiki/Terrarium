@@ -40,9 +40,14 @@ namespace TerrariumCore
 		public int StepStartFrame;
 		public readonly List<AssertResult> Asserts = new();
 		public readonly List<string> Errors = new();
+		public readonly List<int> TestNpcIds = new();
+		public bool WaitingForNpcClear;
+		public bool WaitingForTilePlacement;
 		public Recorder Recorder = new();
 		/// <summary>World position the last 'use' step aimed at, so later asserts can check that target.</summary>
 		public Microsoft.Xna.Framework.Vector2? LastAim;
+		public Microsoft.Xna.Framework.Vector2? LastUseStart;
+		public Microsoft.Xna.Framework.Vector2? PlayerOrigin;
 		public Player Player => Main.LocalPlayer;
 	}
 
@@ -56,9 +61,13 @@ namespace TerrariumCore
 			["select"] = () => new Steps.SelectStep(),
 			["use"] = () => new Steps.UseStep(),
 			["spawn_projectile"] = () => new Steps.SpawnProjectileStep(),
+			["spawn_test_npc"] = () => new Steps.SpawnTestNpcStep(),
+			["place_test_tiles"] = () => new Steps.PlaceTestTilesStep(),
 			["wait"] = () => new Steps.WaitStep(),
 			["capture"] = () => new Steps.CaptureStep(),
 			["assert"] = () => new Steps.AssertStep(),
+			["barrier"] = () => new Steps.BarrierStep(),
+			["set_config_field"] = () => new Steps.SetConfigFieldStep(),
 		};
 
 		/// <summary>Look in TERRARIUM_SCENARIO_DIR first (tested mod's TerrariumTests), then the scenarios bundled with Terrarium.</summary>
@@ -90,9 +99,10 @@ namespace TerrariumCore
 			{
 				var o = (JObject)tok;
 				var verb = (string)o["do"];
-				if (verb == null || !Verbs.TryGetValue(verb, out var make))
-					throw new InvalidDataException($"unknown scenario verb '{verb}'");
-				var step = make();
+				Step step;
+				if (verb != null && Verbs.TryGetValue(verb, out var make)) step = make();
+				else if (verb == null || !TerrariumExtensions.TryCreateStep(verb, out step))
+					throw new InvalidDataException($"unknown scenario verb '{verb}'; enable its test adapter if it is an extension");
 				step.Args = o;
 				steps.Add(step);
 			}

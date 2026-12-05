@@ -1,4 +1,6 @@
 using Terraria;
+using Terraria.ID;
+using Terraria.ModLoader;
 
 namespace TerrariumCore.Steps
 {
@@ -8,6 +10,15 @@ namespace TerrariumCore.Steps
 		public override void Begin(RunContext ctx)
 		{
 			bool town = Get("town", false);
+			if (Main.netMode == NetmodeID.MultiplayerClient)
+			{
+				ctx.WaitingForNpcClear = true;
+				ModPacket packet = ModContent.GetInstance<global::TerrariumCore.TerrariumCore>().GetPacket();
+				packet.Write((byte)3);
+				packet.Write(town);
+				packet.Send();
+				return;
+			}
 			foreach (var npc in Main.npc)
 			{
 				if (npc.active && (town || !npc.townNPC))
@@ -15,6 +26,6 @@ namespace TerrariumCore.Steps
 			}
 		}
 
-		public override bool Tick(RunContext ctx) => true;
+		public override bool Tick(RunContext ctx) => !ctx.WaitingForNpcClear;
 	}
 }
