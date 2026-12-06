@@ -1,3 +1,5 @@
+![Terrarium](Docs/Branding/banner.png)
+
 # Terrarium: Agent-in-the-Loop Framework for TModLoader Developers
 
 Terrarium lets a coding agent (or you) test a tModLoader mod in the real game with one command. It builds the mod, starts tML with an isolated test character and world, plays a JSON scenario, then writes screenshots, an animated GIF, logs and assertion results to disk and closes the game. The agent reads the results and keeps editing. Nobody has to press Build + Reload or walk into a world by hand.
