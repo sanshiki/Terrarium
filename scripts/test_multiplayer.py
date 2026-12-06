@@ -48,5 +48,31 @@ class CheckpointTests(unittest.TestCase):
                         read_checkpoint(path, "gate")
 
 
+class ObserverPhaseTests(unittest.TestCase):
+    def test_reconnected_phase_must_observe_the_same_identity(self):
+        from types import SimpleNamespace
+        from observations import verify
+        args = SimpleNamespace(observer=True, observer_scenario="before", expect_unique=["Test/Effect=1"],
+            expect_owners=[], expect_simultaneous=[], expect_spawns=[], expect_motion=[], expect_max_step=[],
+            expect_total_min=[], expect_damaged_npcs=None, expect_undamaged_npcs=None,
+            expect_viewer_excursion=None, capture_type=None, expect_final_distance=[])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sample = dict(type="Effect", qualifiedType="Test/Effect", owner=1, identity=7, x=0, y=0)
+            def trace(name, value):
+                (root / name).write_text(json.dumps(dict(frame=1, projectiles=[value], npcs=[])) + "\n")
+            trace("server-projectiles.jsonl", sample)
+            trace("observer-projectiles.jsonl", sample)
+            success = dict(success=True, errors=[])
+            for identity, expected in [(7, True), (8, False), (None, False)]:
+                path = root / "reconnected-observer-projectiles.jsonl"
+                if identity is None:
+                    path.unlink()
+                else:
+                    trace(path.name, dict(sample, identity=identity))
+                result = verify(root, args, success, success, success)
+                self.assertEqual(all(c[1] for c in result["checks"]), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -40,7 +40,7 @@ python scripts/run_multiplayer.py --no-mod --observer --no-workshop MultiplayerS
 python scripts/run_multiplayer.py --mod-src PATH --observer --trace-types MyMod/MyProjectile Scenario
 ```
 
-The runner owns a dedicated server, an actor client and an optional observer or second actor. Saves are isolated per process. It records raw server and observer state and supports identity, ownership, motion and final-position checks. The `barrier` step coordinates actors through files on the local machine. These tests do not simulate WAN latency, loss or reconnects.
+The runner owns a dedicated server, an actor client and an optional observer or second actor. Saves are isolated per process. It records raw server and observer state and supports identity, ownership, motion and final-position checks. The `barrier` step coordinates actors through files on the local machine. Process exit/rejoin is available for either actor, with separate second-phase results. Main-client TCP delay/jitter and checkpoint-gated transport closure are also available; see the README. These tests do not simulate IP packet loss or real WAN conditions.
 
 Observer captures can be triggered by content type and an optional JSONPath/value predicate using `--capture-type`, `--capture-field`, `--capture-value`. Expressions describe input data; core has no built-in gameplay state names.
 

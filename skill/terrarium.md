@@ -122,7 +122,7 @@ Each run launches a fresh game and plays the scenario about a second after the w
 
 ## Limits
 
-- Single-player and local dedicated-server/client scenarios are supported; real network latency, packet loss and reconnect simulation are not covered.
+- Single-player and local dedicated-server/client scenarios support process exit/rejoin, directional TCP stream delay/jitter, and checkpoint-gated transport closure. Real WAN conditions, IP packet loss/retransmission and the in-process reconnect UI are not simulated.
 - Inputs include mouse buttons, aiming and horizontal movement. Register project-specific steps through a separate adapter rather than adding consumer branches to core.
 - Do not run two runs at once. They share one save and one tML log.
 - `tModLoader-Logs/client.log` in the tML install is rewritten on each launch. `run.py` copies it into the run folder, so read the copy.
@@ -141,4 +141,10 @@ Add `--reconnect-client-scenario SECOND` to the multiplayer runner to run a pass
 
 The multiplayer runner supports `--client-latency-ms BASE --client-jitter-ms JITTER --network-seed SEED` for a main-client-only TCP relay. BASE and JITTER are finite 0..1000 ms values, applied per direction to stream chunks with FIFO order preserved. Read `network.json` to confirm actual forwarded traffic, configured/scheduled delay, connection count and faults; do not describe this as IP packet loss or measured WAN latency.
 
-For a transport fault, add `--disconnect-client-at-checkpoint NAME --reconnect-client-scenario SECOND`. FIRST must reach `{"do":"checkpoint","name":"NAME"}` after passing assertions, then wait. A checkpoint is explicitly incomplete, atomic, and separate from a full result. The runner closes the transport, stops only its owned client, then starts SECOND with the same isolated character. Read the checkpoint, `reconnected-client/result.json`, `reconnect.json`, continuous raw traces, `network.json` and `verification.json`. Missing/invalid/failed checkpoints or second results cannot pass. Use a passive observer; active observer scenarios remain incompatible with reconnect.
+For a transport fault, add `--disconnect-client-at-checkpoint NAME --reconnect-client-scenario SECOND`. FIRST must reach `{"do":"checkpoint","name":"NAME"}` after passing assertions, then wait. A checkpoint is explicitly incomplete, atomic, and separate from a full result. The runner closes the transport, stops only its owned client, then starts SECOND with the same isolated character. Read the checkpoint, `reconnected-client/result.json`, `reconnect.json`, continuous raw traces, `network.json` and `verification.json`. Missing/invalid/failed checkpoints or second results cannot pass. Use a passive observer; active observer scenarios remain incompatible with main-client reconnect.
+
+### Observer process reconnect
+
+Use `--observer --observer-scenario FIRST_VIEWER --reconnect-observer-scenario SECOND_VIEWER`. FIRST_VIEWER must pass and exit; Tester and the server stay online while a new Viewer process rejoins the same world with the copied character. Use barriers to keep Tester online through both phases. The default `--reconnect-delay` is 2 seconds (0..60). This cannot combine with main-client reconnect.
+
+Inspect all three scenario results, `observer-reconnect.json`, `observer-test/` and `observer-reconnected/` captures, and `verification.json`. The server trace stays continuous. `observer-projectiles.jsonl` and `reconnected-observer-projectiles.jsonl` keep separate process clocks. Generic checks apply to the returned viewer; `--expect-unique` additionally requires the same identities across both observer phases. Missing observations fail. Consumer-specific state checks belong in external validators. The vanilla `ObserverReconnectSmoke` / `ObserverReconnectBefore` / `ObserverReconnectAfter` scenarios exercise this mode and test NPC health synchronization independently.

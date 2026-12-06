@@ -67,6 +67,7 @@ def main():
     parser.add_argument("--observer", action="store_true")
     parser.add_argument("--observer-scenario")
     parser.add_argument("--late-observer-barrier")
+    parser.add_argument("--reconnect-observer-scenario", help="after a passing observer scenario exits, reconnect Viewer with this scenario while Tester remains online")
     parser.add_argument("--reconnect-client-scenario", help="after the first client exits, reconnect the same copied character and run this scenario")
     parser.add_argument("--reconnect-delay", type=float, default=2, help="seconds to leave the first client disconnected (0..60)")
     parser.add_argument("--client-latency-ms", type=float, default=0, help="base delay per direction for the main client's TCP stream (0..1000)")
@@ -102,6 +103,8 @@ def main():
     if args.disconnect_client_at_checkpoint and (not args.reconnect_client_scenario or
             not all(c.isalnum() or c == "_" for c in args.disconnect_client_at_checkpoint)):
         parser.error("forced disconnect requires --reconnect-client-scenario and a simple checkpoint name")
+    if args.reconnect_observer_scenario and (not args.observer_scenario or args.reconnect_client_scenario):
+        parser.error("observer reconnect requires --observer-scenario and cannot combine with client reconnect")
     tml = find_tml_dir()
     run = terrarium_dir() / "multiplayer" / datetime.now().strftime("%Y%m%d-%H%M%S")
     run.mkdir(parents=True, exist_ok=True)
@@ -241,6 +244,29 @@ def main():
                     raise TimeoutError("observer did not join")
             if client is None:
                 client = subprocess.Popen(client_args, cwd=tml, env=client_env, stdout=clog, stderr=subprocess.STDOUT)
+            observer_result = None
+            observer_reconnected_result = None
+            if args.reconnect_observer_scenario:
+                observer.wait(timeout=args.timeout)
+                observer_result = read_client_result(run / "observer-test" / "result.json", observer.returncode)
+                if not observer_result["success"]:
+                    raise RuntimeError("first observer scenario failed; reconnect was not attempted")
+                time.sleep(args.reconnect_delay)
+                if client.poll() is not None or server.poll() is not None:
+                    raise RuntimeError("client or server exited before observer reconnect")
+                returned_env = dict(observer_env, TERRARIUM_RUN_DIR=str(run / "observer-reconnected"),
+                                    TERRARIUM_SCENARIO=args.reconnect_observer_scenario,
+                                    TERRARIUM_OBSERVER_TRACE=str(run / "reconnected-observer-projectiles.jsonl"))
+                if args.control_trace:
+                    returned_env["TERRARIUM_CONTROL_TRACE"] = str(run / "reconnected-viewer-controls.jsonl")
+                if args.capture_type:
+                    returned_env["TERRARIUM_OBSERVER_CAPTURE_DIR"] = str(run / "reconnected-observer-frames")
+                write_json(run / "observer-reconnect.json", {"character": "Viewer", "mode": "scenario-exit",
+                           "first_observer_exit": observer.returncode, "minimum_disconnect_seconds": args.reconnect_delay,
+                           "second_scenario": args.reconnect_observer_scenario})
+                with (run / "observer-reconnected.log").open("w", encoding="utf-8") as returned_log:
+                    observer = subprocess.Popen(observer_args, cwd=tml, env=returned_env,
+                                                stdout=returned_log, stderr=subprocess.STDOUT)
             checkpoint = None
             if args.disconnect_client_at_checkpoint:
                 checkpoint_path = run / "checkpoints" / (args.disconnect_client_at_checkpoint + ".json")
@@ -287,13 +313,14 @@ def main():
                     client.wait(timeout=args.timeout)
                 reconnect_result = read_client_result(second_run / "result.json", client.returncode)
                 time.sleep(1)
-            observer_result = None
-            if args.observer_scenario:
+            if args.observer_scenario and observer_result is None:
                 observer_result_path = run / "observer-test" / "result.json"
                 if not observer_result_path.exists():
                     raise RuntimeError("second player exited without a scenario result")
                 observer_result = json.loads(observer_result_path.read_text(encoding="utf-8"))
-            verification = verify(run, args, result, observer_result)
+            if args.reconnect_observer_scenario:
+                observer_reconnected_result = read_client_result(run / "observer-reconnected" / "result.json", observer.returncode)
+            verification = verify(run, args, result, observer_result, observer_reconnected_result)
             if checkpoint is not None:
                 verification["checks"][0] = ("client checkpoint passed before transport disruption", True, str(checkpoint_path))
                 verification["first_client_completed"] = False

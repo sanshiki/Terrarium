@@ -54,15 +54,31 @@ def matching(summary, name):
     return candidates[0] if candidates else {}
 
 
-def verify(run, args, result, observer_result):
+def verify(run, args, result, observer_result, observer_reconnected_result=None):
     server, server_npcs = read_observations(run / 'server-projectiles.jsonl')
     observer, observer_npcs = read_observations(run / 'observer-projectiles.jsonl')
     summaries = {'server': {k: summarize(v) for k, v in server.items()},
                  'observer': {k: summarize(v) for k, v in observer.items()}}
+    sides = ['server', 'observer'] if args.observer else ['server']
+    npc_records = {'server': server_npcs, 'observer': observer_npcs}
+    if observer_reconnected_result is not None:
+        returned, returned_npcs = read_observations(run / 'reconnected-observer-projectiles.jsonl')
+        summaries['reconnected_observer'] = {k: summarize(v) for k, v in returned.items()}
+        npc_records['reconnected_observer'] = returned_npcs
+        sides.append('reconnected_observer')
     checks = [('client scenario passed', bool(result.get('success')), result.get('errors', []))]
     if args.observer_scenario:
         checks.append(('observer scenario passed', bool(observer_result and observer_result.get('success')), None))
-    for side in ('server', 'observer') if args.observer else ('server',):
+    if observer_reconnected_result is not None:
+        checks.append(('reconnected observer scenario passed', observer_reconnected_result.get('success') is True,
+                       observer_reconnected_result.get('errors', [])))
+        for spec in args.expect_unique:
+            name, _ = spec.split('=', 1)
+            first = matching(summaries['observer'], name).get('identities')
+            second = matching(summaries['reconnected_observer'], name).get('identities')
+            checks.append((f'{name} identities persist across observer reconnect', bool(first) and first == second,
+                           {'before': first, 'after': second}))
+    for side in sides:
         summary = summaries[side]
         for option, field, mode in [('expect_unique', 'identities', 'length'), ('expect_owners', 'owners', 'length'),
                                     ('expect_simultaneous', 'max_simultaneous_owners', 'minimum'),
@@ -83,7 +99,8 @@ def verify(run, args, result, observer_result):
             actual = sum(matching(summary, name).get('active_intervals', 0) for name in names.split(','))
             checks.append((f'{side} {names} total intervals >= {minimum}', actual >= float(minimum), actual))
     npc_summaries = {}
-    for side, records in [('server', server_npcs), ('observer', observer_npcs)] if args.observer else [('server', server_npcs)]:
+    for side in sides:
+        records = npc_records[side]
         health = {}
         for key, rows in records.items():
             baseline = next((i for i, row in enumerate(rows) if row['life'] == row['lifeMax']), None)
@@ -99,7 +116,8 @@ def verify(run, args, result, observer_result):
                 actual = sum((n['min_life'] < n['life_max']) == damaged for n in health.values())
                 checks.append((f'{side} {option}', actual == expected, actual))
     if args.observer and (args.expect_damaged_npcs is not None or args.expect_undamaged_npcs is not None):
-        checks.append(('observer NPC health matches server', npc_summaries['server'] == npc_summaries['observer'], npc_summaries))
+        for side in sides[1:]:
+            checks.append((f'{side} NPC health matches server', npc_summaries['server'] == npc_summaries[side], npc_summaries))
     if args.expect_viewer_excursion is not None:
         positions = []
         for line in (run / 'server-projectiles.jsonl').read_text(encoding='utf-8').splitlines():

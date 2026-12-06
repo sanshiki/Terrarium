@@ -33,13 +33,23 @@ namespace TerrariumCore
 		public override void SendExtraAI(NPC npc, BitWriter bitWriter, BinaryWriter binaryWriter)
 		{
 			binaryWriter.Write(Tracked);
+			if (Tracked)
+			{
+				// Preserve enlarged fixture health for clients joining mid-test.
+				binaryWriter.Write(npc.lifeMax);
+				binaryWriter.Write(npc.life);
+			}
 		}
 
 		public override void ReceiveExtraAI(NPC npc, BitReader bitReader, BinaryReader binaryReader)
 		{
 			Tracked = binaryReader.ReadBoolean();
 			if (Tracked)
+			{
 				Configure(npc);
+				npc.lifeMax = binaryReader.ReadInt32();
+				npc.life = binaryReader.ReadInt32();
+			}
 		}
 
 		public override void OnHitByProjectile(NPC npc, Projectile projectile, NPC.HitInfo hit, int damageDone)

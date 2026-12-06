@@ -196,7 +196,17 @@ Directory responsibilities and diagnostic activation: [Docs/Architecture.md](Doc
 python scripts/run_multiplayer.py --no-mod --observer --no-workshop --reconnect-client-scenario MultiplayerSmoke MultiplayerSmoke
 ```
 
-The first scenario must pass and exit its client process. After `--reconnect-delay` seconds (default 2, bounded to 0..60), the runner starts a new client with the same isolated character against the still-running server. The second scenario has its own result and frames under `reconnected-client/`; both results must pass. `reconnect.json` records the process-exit mode and disconnected delay. Server and observer traces remain continuous. Content cleanup and state expectations belong in consumer scenarios or validators. Active observer scenarios are currently incompatible with this option. This tests a client process exit and rejoin, not abrupt packet loss or a live client's in-process reconnect UI.
+The first scenario must pass and exit its client process. After `--reconnect-delay` seconds (default 2, bounded to 0..60), the runner starts a new client with the same isolated character against the still-running server. The second scenario has its own result and frames under `reconnected-client/`; both results must pass. `reconnect.json` records the process-exit mode and disconnected delay. Server and observer traces remain continuous. Content cleanup and state expectations belong in consumer scenarios or validators. Active observer scenarios are incompatible with main-client reconnect. This tests a client process exit and rejoin, not abrupt packet loss or a live client's in-process reconnect UI.
+
+### Observer process exit and rejoin
+
+```text
+python scripts/run_multiplayer.py --no-mod --observer --no-workshop --observer-scenario ObserverReconnectBefore --reconnect-observer-scenario ObserverReconnectAfter --expect-undamaged-npcs 1 ObserverReconnectSmoke
+```
+
+The first observer scenario must pass and exit. Tester and the dedicated server stay online while a new Viewer process rejoins with the same copied character after `--reconnect-delay`. Coordinate scenarios with barriers so Tester stays alive until Viewer completes. This mode requires `--observer-scenario` and cannot combine with `--reconnect-client-scenario`.
+
+Read `observer-test/result.json`, `observer-reconnected/result.json`, `observer-reconnect.json`, the continuous server trace, and both `observer-projectiles.jsonl` and `reconnected-observer-projectiles.jsonl`. Trace clocks belong to their respective processes. All three scenario results must pass. Generic identity/motion checks also apply to the returned observer; each `--expect-unique` type must retain the same identity set across the two observer phases. Missing observations fail that check. Gameplay state decoding stays in external validators. Tracked test NPCs synchronize their actual health and maximum health when a new client joins.
 
 ### Inject stream delay or a transport disconnect
 
